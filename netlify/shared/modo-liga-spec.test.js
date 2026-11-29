@@ -128,6 +128,57 @@ test("returns avatar codes that are free across every selected hour", async () =
   ]);
 });
 
+test("releases old paid SPEC locks on another date but keeps current and live holds", async () => {
+  const date = "2026-11-29";
+  const hours = ["20"];
+  const lockDocuments = [
+    { data: () => ({ hour: "20", letter: "A", status: "paid", expiresAt: null }) },
+    { data: () => ({ date: "2026-11-26", hour: "20", letter: "B", status: "paid", expiresAt: null }) },
+    { data: () => ({
+      date: "2026-11-26", hour: "20", letter: "C", status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+    }) },
+    { data: () => ({
+      date, hour: "20", letter: "D", status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+    }) },
+    { data: () => ({ date, hour: "20", letter: "G", status: "paid", expiresAt: null }) },
+    { data: () => ({
+      hour: "20", letter: "E", status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+    }) },
+    { data: () => ({
+      date, hour: "20", letter: "F", status: "pending",
+      expiresAt: new Date(Date.now() - 1),
+    }) },
+  ];
+  const db = {
+    collection: name => ({
+      where: (field, operator, value) => ({
+        get: async () => {
+          if (name === "registrations") {
+            assert.equal(field, "date");
+            assert.equal(operator, "==");
+            assert.equal(value, date);
+            return { docs: [] };
+          }
+          assert.equal(name, "modo_liga_spec_letter_locks");
+          assert.equal(field, "hour");
+          assert.equal(operator, "in");
+          assert.deepEqual(value, hours);
+          return { docs: lockDocuments };
+        },
+      }),
+    }),
+  };
+  const bucket = { getFiles: async () => [[]] };
+
+  const options = await getAvailableModoLigaSpecOptions({ db, bucket, hours, date });
+  assert.deepEqual(options.availableLetters, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    .split("")
+    .filter(letter => !["D", "E", "G"].includes(letter)));
+});
+
 test("blocks SPEC selections already assigned to Modo Liga registrations for the selected date and hour", async () => {
   const date = "2026-11-26";
   const hours = ["00"];

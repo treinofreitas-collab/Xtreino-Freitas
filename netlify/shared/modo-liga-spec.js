@@ -125,7 +125,7 @@ function registrationTeamKeyForSpec(registration) {
   return registrationTeamKey(registration);
 }
 
-async function prepareModoLigaSpecClaims(sources, { reference, userId, bucket }) {
+async function prepareModoLigaSpecClaims(sources, { reference, userId, bucket, db }) {
   const selected = (sources || []).map(source => ({
     source,
     registration: source.data() || {},
@@ -189,7 +189,8 @@ async function prepareModoLigaSpecClaims(sources, { reference, userId, bucket })
       fail("Para enviar ao SPEC, envie a logo novamente pelo formulário.");
     }
 
-    const slotKey = `${hour}_${selection}`;
+    const date = String(registration.date || registration.eventDate || "").trim();
+    const slotKey = `${date}_${hour}_${selection}`;
     const currentOwner = slots.get(slotKey);
     if (currentOwner && currentOwner !== teamKey) {
       fail(`A escolha ${letter || `Avatar ${avatar}`} já foi selecionada por outro time para ${hour}h.`);
@@ -197,6 +198,7 @@ async function prepareModoLigaSpecClaims(sources, { reference, userId, bucket })
     slots.set(slotKey, teamKey);
 
     const current = claimsBySlot.get(slotKey) || {
+      date,
       hour,
       selection,
       letter,
@@ -220,6 +222,24 @@ async function prepareModoLigaSpecClaims(sources, { reference, userId, bucket })
     bucketName,
   }));
   for (const claim of claims) {
+    if (claim.date && db) {
+      const snapshot = await db.collection("registrations").where("date", "==", claim.date).get();
+      const currentPaths = new Set(claim.registrationPaths);
+      const reservingStatuses = new Set(["confirmed", "paid", "approved", "lisagem_gratis"]);
+      const alreadyAssigned = (snapshot.docs || []).some(registrationDoc => {
+        if (currentPaths.has(registrationDoc.ref?.path)) return false;
+        const registration = registrationDoc.data() || {};
+        return reservingStatuses.has(String(registration.status || "").trim().toLowerCase())
+          && isModoLigaType(registration.eventType || registration.event_type || registration.eventName)
+          && registrationHour(registration) === claim.hour
+          && normalizeSpecSelection(
+            registration.modoLigaSpecLetter || registration.modoLigaSpecAvatar,
+          ) === claim.selection;
+      });
+      if (alreadyAssigned) {
+        fail(`A escolha ${claim.letter || `Avatar ${claim.avatar}`} já está ocupada em ${claim.hour}h nesta data.`);
+      }
+    }
     const [assetExists] = await bucket.file(claim.storagePath).exists();
     if (assetExists) {
       fail(claim.letter
@@ -291,9 +311,15 @@ async function getAvailableModoLigaSpecOptions({ db, bucket, hours, date = "" })
     const hour = normalizeSpecHour(data.hour);
     const selection = normalizeSpecSelection(data.selection || data.letter || data.avatar);
     const expiresAt = data.expiresAt?.toMillis?.() ?? new Date(data.expiresAt || 0).getTime();
+    const sameDate = !date || !data.date || String(data.date) === date;
+    const isPaidForSelectedDate = data.status === "paid"
+      && (!date || String(data.date || "") === date);
+    const isActivePendingHold = data.status === "pending"
+      && expiresAt > now
+      && sameDate;
     if (
       hour && selection && blockedByHour.has(hour)
-      && (data.status === "paid" || expiresAt > now)
+      && (isPaidForSelectedDate || isActivePendingHold)
     ) {
       if (selection.startsWith("avatar:")) {
         occupiedAvatarsByHour.get(hour).add(`locked:${selection}`);
@@ -317,9 +343,10 @@ async function getAvailableModoLigaSpecLetters(options) {
   return (await getAvailableModoLigaSpecOptions(options)).availableLetters;
 }
 
-function specLockId(hour, selection) {
+function specLockId(hour, selection, date = "") {
   const normalized = normalizeSpecSelection(selection);
-  return `${hour}_${normalized.replace(":", "-")}`;
+  const datePrefix = /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? `${date}_` : "";
+  return `${datePrefix}${hour}_${normalized.replace(":", "-")}`;
 }
 
 module.exports = {

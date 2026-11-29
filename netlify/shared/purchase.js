@@ -46,7 +46,11 @@ function specClaimsForCheckout(checkout) {
 }
 
 function getSpecLockRef(db, claim) {
-  return db.collection(SPEC_LOCK_COLLECTION).doc(specLockId(claim.hour, claim.selection || claim.letter));
+  return db.collection(SPEC_LOCK_COLLECTION).doc(specLockId(
+    claim.hour,
+    claim.selection || claim.letter,
+    claim.date,
+  ));
 }
 
 async function syncPendingModoLigaSpecHoldExpiry(db, checkout, expiresAt) {
@@ -323,6 +327,7 @@ async function buildPurchase(uid, body, method) {
       reference,
       userId: uid,
       bucket: admin.storage(),
+      db,
     })
     : [];
   const eventTitle = kind === "event" ? prices[0].title : null;
@@ -351,13 +356,27 @@ async function preparePurchase(uid, body, method) {
     const ref = getSpecLockRef(db, claim);
     return [ref.path, ref];
   })).values()];
+  const legacySpecLockRefs = [...new Map(specClaims
+    .filter(claim => claim.date)
+    .map(claim => {
+      const ref = db.collection(SPEC_LOCK_COLLECTION).doc(
+        specLockId(claim.hour, claim.selection || claim.letter),
+      );
+      return [ref.path, ref];
+    })).values()];
+  const lockRefsToCheck = [...new Map([...specLockRefs, ...legacySpecLockRefs]
+    .map(ref => [ref.path, ref])).values()];
   // Serialize concurrent attempts for the same reference.
   const saved = await db.runTransaction(async transaction => {
-    const [current, freshSources, existingSpecLocks] = await Promise.all([
+    const [current, freshSources, existingLocks] = await Promise.all([
       transaction.get(checkoutRef),
       Promise.all(sources.map(s => transaction.get(s.ref))),
-      Promise.all(specLockRefs.map(ref => transaction.get(ref))),
+      Promise.all(lockRefsToCheck.map(ref => transaction.get(ref))),
     ]);
+    const existingLockByPath = new Map(lockRefsToCheck.map((ref, index) => [
+      ref.path,
+      existingLocks[index],
+    ]));
     if (current.exists) {
       if (current.data().userId !== uid || current.data().method !== method) fail("Referência já utilizada.");
       return current.data();
@@ -371,20 +390,33 @@ async function preparePurchase(uid, body, method) {
     }
     const now = Date.now();
     for (let index = 0; index < specLockRefs.length; index++) {
-      const lock = existingSpecLocks[index];
-      if (!lock.exists) continue;
-      const data = lock.data() || {};
-      const stillHeld = data.status === "paid" || timestampMillis(data.expiresAt) > now;
-      if (data.externalReference !== checkout.externalReference && stillHeld) {
-        fail("A opção escolhida para a vaga acabou de ficar ocupada neste horário. Atualize as opções e escolha outra.");
+      const claim = specClaims.find(item =>
+        specLockId(item.hour, item.selection || item.letter, item.date) === specLockRefs[index].id);
+      const lockToCheck = [specLockRefs[index]];
+      if (claim?.date) {
+        lockToCheck.push(db.collection(SPEC_LOCK_COLLECTION).doc(
+          specLockId(claim.hour, claim.selection || claim.letter),
+        ));
+      }
+      for (const ref of lockToCheck) {
+        const lock = existingLockByPath.get(ref.path);
+        if (!lock?.exists) continue;
+        const data = lock.data() || {};
+        const isLegacyPaidLock = Boolean(claim?.date)
+          && ref.path !== specLockRefs[index].path
+          && data.status === "paid";
+        const stillHeld = data.status === "paid" || timestampMillis(data.expiresAt) > now;
+        if (data.externalReference !== checkout.externalReference && stillHeld && !isLegacyPaidLock) {
+          fail("A opção escolhida para a vaga acabou de ficar ocupada neste horário. Atualize as opções e escolha outra.");
+        }
       }
     }
     transaction.create(checkoutRef, { ...checkout, createdAt: admin.firestore.FieldValue.serverTimestamp() });
     specLockRefs.forEach((ref, index) => {
       const claim = specClaims.find(item =>
-        specLockId(item.hour, item.selection || item.letter) === ref.id);
-      const existingLock = existingSpecLocks[index];
+        specLockId(item.hour, item.selection || item.letter, item.date) === ref.id);
       transaction.set(ref, {
+        ...(claim.date ? { date: claim.date } : {}),
         hour: claim.hour,
         selection: claim.selection || claim.letter,
         ...(claim.letter ? { letter: claim.letter } : {}),
@@ -717,14 +749,27 @@ async function settlePurchase(transaction, reference, {
     const refs = checkout.sourcePaths.map(path => db.doc(path));
     const specClaims = specClaimsForCheckout(checkout);
     const specLockRefs = specClaims.map(claim => getSpecLockRef(db, claim));
+    const legacySpecLockRefs = [...new Map(specClaims
+      .filter(claim => claim.date)
+      .map(claim => {
+        const ref = db.collection(SPEC_LOCK_COLLECTION).doc(
+          specLockId(claim.hour, claim.selection || claim.letter),
+        );
+        return [ref.path, ref];
+      })).values()];
     const userRef = db.collection("users").doc(checkout.userId);
     const receiptRef = db.collection("purchase_receipts").doc(payment ? `mp_${payment.id}` : `tokens_${reference}`);
-    const [sources, user, receipt, specLockSnapshots] = await Promise.all([
+    const [sources, user, receipt, specLockSnapshots, legacySpecLockSnapshots] = await Promise.all([
       Promise.all(refs.map(ref => transaction.get(ref))),
       transaction.get(userRef),
       transaction.get(receiptRef),
       Promise.all(specLockRefs.map(ref => transaction.get(ref))),
+      Promise.all(legacySpecLockRefs.map(ref => transaction.get(ref))),
     ]);
+    const legacyLockByPath = new Map(legacySpecLockRefs.map((ref, index) => [
+      ref.path,
+      legacySpecLockSnapshots[index],
+    ]));
     const affiliateSaleRef = db.collection("affiliate_sales").doc(`purchase_${reference}`);
     const managerSaleRef = db.collection("affiliate_sales").doc(`manager_purchase_${reference}`);
     const [affiliateSnap, affiliateSaleSnap, managerSaleSnap] = await Promise.all([
@@ -780,14 +825,33 @@ async function settlePurchase(transaction, reference, {
     const specConflicts = new Set();
     for (let index = 0; index < specClaims.length; index++) {
       const lock = specLockSnapshots[index];
-      if (!lock.exists) continue;
-      const lockData = lock.data() || {};
-      const stillHeld = lockData.status === "paid" || timestampMillis(lockData.expiresAt) > Date.now();
-      if (lockData.externalReference !== reference && stillHeld) {
+      const lockData = lock?.exists ? lock.data() || {} : {};
+      const currentStillHeld = lock?.exists
+        && (lockData.status === "paid" || timestampMillis(lockData.expiresAt) > Date.now());
+      const claim = specClaims[index];
+      const legacyRef = claim?.date
+        ? db.collection(SPEC_LOCK_COLLECTION).doc(
+          specLockId(claim.hour, claim.selection || claim.letter),
+        )
+        : null;
+      const legacyLock = legacyRef ? legacyLockByPath.get(legacyRef.path) : null;
+      const legacyData = legacyLock?.exists ? legacyLock.data() || {} : {};
+      const legacyStillHeld = legacyLock?.exists
+        && legacyData.status === "pending"
+        && timestampMillis(legacyData.expiresAt) > Date.now();
+      if (
+        (currentStillHeld && lockData.externalReference !== reference)
+        || (legacyStillHeld && legacyData.externalReference !== reference)
+      ) {
         if (!payment) {
           fail("A opção escolhida para a vaga foi ocupada por outra compra. Atualize as opções e tente novamente.");
         }
-        specConflicts.add(specLockRefs[index].path);
+        if (currentStillHeld && lockData.externalReference !== reference) {
+          specConflicts.add(specLockRefs[index].path);
+        }
+        if (legacyStillHeld && legacyData.externalReference !== reference) {
+          specConflicts.add(specLockRefs[index].path);
+        }
       }
     }
     // A users document is a profile, not proof of an approved event payment.
@@ -893,6 +957,7 @@ async function settlePurchase(transaction, reference, {
       const lockRef = specLockRefs[index];
       if (specConflicts.has(lockRef.path)) return;
       transaction.set(lockRef, {
+        ...(claim.date ? { date: claim.date } : {}),
         hour: claim.hour,
         selection: claim.selection || claim.letter,
         ...(claim.letter ? { letter: claim.letter } : {}),

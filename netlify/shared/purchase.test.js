@@ -407,14 +407,14 @@ test("Modo Liga keeps one SPEC letter across hours, reserves it, and uploads onl
   });
 
   const prepared = await preparePurchase("buyer", { external_reference: reference, unit_price: 6 }, "mercadopago");
-  const specHoldExpiry = currentDb.read("modo_liga_spec_letter_locks/20_A").expiresAt.getTime();
+  const specHoldExpiry = currentDb.read("modo_liga_spec_letter_locks/2026-10-14_20_A").expiresAt.getTime();
   assert.ok(specHoldExpiry - Date.now() > 29 * 60 * 1000);
   assert.ok(specHoldExpiry - Date.now() <= 30 * 60 * 1000);
   assert.deepEqual(prepared.checkout.modoLigaSpecClaims.map(claim => [claim.hour, claim.letter]), [
     ["20", "A"],
     ["21", "A"],
   ]);
-  assert.equal(currentDb.read("modo_liga_spec_letter_locks/20_A").status, "pending");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/2026-10-14_20_A").status, "pending");
   await assert.rejects(
     preparePurchase("other", { external_reference: "other_spec_purchase", unit_price: 3 }, "mercadopago"),
     /ocupada/,
@@ -435,13 +435,69 @@ test("Modo Liga keeps one SPEC letter across hours, reserves it, and uploads onl
   assert.equal(currentBucket.read("teams/modo-liga/logos/spec/20H/902000034.png").contents.toString(), "original-png");
   assert.equal(currentDb.read("registrations/fox-20").modoLigaSpecStatus, "uploaded");
   assert.equal(currentDb.read("registrations/fox-21").modoLigaSpecStoragePath, "teams/modo-liga/logos/spec/21H/902000034.png");
-  assert.equal(currentDb.read("modo_liga_spec_letter_locks/20_A").status, "paid");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/2026-10-14_20_A").status, "paid");
 
   const repeated = await completePurchase(reference, {
     payment: { ...payment(reference), transaction_amount: 6 },
   });
   assert.equal(repeated.status, "already_paid");
   assert.deepEqual(repeated.modoLigaSpec, { uploadedCount: 2, failedCount: 0, conflictCount: 0 });
+});
+
+test("a paid legacy SPEC lock does not block the same letter on a later date", async () => {
+  const reference = "modo_liga_spec_reuse_later_date";
+  const logoPath = "teams/modo-liga/logos/reuse_later_date.png";
+  const logoUrl = `https://firebasestorage.googleapis.com/v0/b/test-bucket/o/${encodeURIComponent(logoPath)}?alt=media`;
+  currentBucket = fakeStorage({ [logoPath]: { contents: "original-png" } });
+  currentDb = fakeDatabase({
+    "adminEvents/modo-liga": { name: "Modo Liga", eventType: "modo-liga", preco: 3, status: "Aberto" },
+    "modo_liga_spec_letter_locks/20_A": {
+      hour: "20", letter: "A", status: "paid", expiresAt: null, externalReference: "old_purchase",
+    },
+    "registrations/reuse-later-date": {
+      userId: "buyer", status: "pending", eventType: "modo-liga",
+      date: "2026-11-29", schedule: "Domingo - 20h", hour: "20h",
+      external_reference: reference, teamName: "NOVA DATA", email: "buyer@example.com",
+      teamLogoUrl: logoUrl, modoLigaSpecLetter: "A",
+    },
+  });
+
+  const prepared = await preparePurchase(
+    "buyer",
+    { external_reference: reference, unit_price: 3 },
+    "mercadopago",
+  );
+
+  assert.equal(prepared.checkout.modoLigaSpecClaims[0].date, "2026-11-29");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/2026-11-29_20_A").status, "pending");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/20_A").status, "paid");
+});
+
+test("a confirmed SPEC assignment still blocks reuse on the same date", async () => {
+  const reference = "modo_liga_spec_same_date_conflict";
+  const logoPath = "teams/modo-liga/logos/same_date_conflict.png";
+  const logoUrl = `https://firebasestorage.googleapis.com/v0/b/test-bucket/o/${encodeURIComponent(logoPath)}?alt=media`;
+  currentBucket = fakeStorage({ [logoPath]: { contents: "original-png" } });
+  currentDb = fakeDatabase({
+    "adminEvents/modo-liga": { name: "Modo Liga", eventType: "modo-liga", preco: 3, status: "Aberto" },
+    "registrations/same-date-paid": {
+      userId: "another-buyer", status: "paid", eventType: "modo-liga",
+      date: "2026-11-29", schedule: "Domingo - 20h", hour: "20h",
+      teamName: "TIME JÁ PAGO", modoLigaSpecLetter: "A",
+    },
+    "registrations/same-date-pending": {
+      userId: "buyer", status: "pending", eventType: "modo-liga",
+      date: "2026-11-29", schedule: "Domingo - 20h", hour: "20h",
+      external_reference: reference, teamName: "NOVA DATA", email: "buyer@example.com",
+      teamLogoUrl: logoUrl, modoLigaSpecLetter: "A",
+    },
+  });
+
+  await assert.rejects(
+    preparePurchase("buyer", { external_reference: reference, unit_price: 3 }, "mercadopago"),
+    /ocupada em 20h nesta data/,
+  );
+  assert.equal(currentDb.read(`purchase_checkouts/${reference}`), undefined);
 });
 
 test("Modo Liga requires a letter or avatar when a customer uploads a logo", async () => {
@@ -582,7 +638,7 @@ test("Modo Liga avatar choice uploads the team logo to the selected SPEC code", 
     ["20", "avatar:kelly", "avatar:kelly"],
     ["21", "avatar:kelly", "avatar:kelly"],
   ]);
-  assert.equal(currentDb.read("modo_liga_spec_letter_locks/20_avatar-kelly").status, "pending");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/2026-10-14_20_avatar-kelly").status, "pending");
   await assert.rejects(
     preparePurchase("other", { external_reference: "other_avatar_purchase", unit_price: 3 }, "mercadopago"),
     /ocupada/,
@@ -600,7 +656,7 @@ test("Modo Liga avatar choice uploads the team logo to the selected SPEC code", 
   });
   assert.equal(currentDb.read("registrations/avatar-20").modoLigaSpecStatus, "uploaded");
   assert.equal(currentDb.read("registrations/avatar-21").modoLigaSpecStoragePath, avatar21Path);
-  assert.equal(currentDb.read("modo_liga_spec_letter_locks/20_avatar-kelly").status, "paid");
+  assert.equal(currentDb.read("modo_liga_spec_letter_locks/2026-10-14_20_avatar-kelly").status, "paid");
   assert.equal(currentBucket.read(avatar20Path).contents.toString(), "avatar-team-logo");
   assert.equal(currentBucket.read(avatar21Path).contents.toString(), "avatar-team-logo");
   assert.equal(currentBucket.read(avatar20Path).metadata.metadata.selection, "avatar:kelly");
