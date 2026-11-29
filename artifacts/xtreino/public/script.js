@@ -1730,8 +1730,8 @@ function showProductModal(productId) {
             options: null
         },
         'imagens': {
-            desc: '💚 IMAGENS AÉREAS\n\n🗺️ ITEM: Mapas do Free Fire com visão aérea\n\n📋 SOBRE O PRODUTO:\nImagens aéreas dos seguintes Mapas: Bermuda | Purgatório | Kalahari | Nova Terra | Alpine. Obtenha a visão aérea dos mais diversos locais do jogo em seus respectivos Mapas.\n\n✅ BENEFÍCIOS OFERECIDOS:\n• Visão privilegiada para estudo de calls\n• Formação de rush\n• Marcação e rotação\n• Conhecimento do local\n• Montagem de estratégias\n\n🔧 DETALHES:\nOferecemos até 5 Mapas para estudos, cada um com no mínimo 20 imagens aéreas.',
-            options: ['Bermuda', 'Purgatório', 'Kalahari', 'Nova Terra', 'Alpine']
+            desc: '💚 IMAGENS AÉREAS\n\n🗺️ ITEM: Mapas do Free Fire com visão aérea\n\n📋 SOBRE O PRODUTO:\nImagens aéreas dos seguintes Mapas: Bermuda | Purgatório | Kalahari | Nova Terra | Solara. Obtenha a visão aérea dos mais diversos locais do jogo em seus respectivos Mapas.\n\n✅ BENEFÍCIOS OFERECIDOS:\n• Visão privilegiada para estudo de calls\n• Formação de rush\n• Marcação e rotação\n• Conhecimento do local\n• Montagem de estratégias\n\n🔧 DETALHES:\nOferecemos até 5 Mapas para estudos, cada um com no mínimo 20 imagens aéreas.',
+            options: ['Bermuda', 'Purgatório', 'Kalahari', 'Nova Terra', 'Solara']
         },
         'planilhas': {
             desc: '💚 PLANILHA DE ANÁLISE DE TIMES PARA COACH E ANALISTA\n\n📊 ITEM: Planilha para Coach e Analista\n\n📋 SOBRE O PRODUTO:\nPlanilha desenvolvida para estudo e aprimoramento de Times, com detalhes de cada player em suas respectivas partidas, bem como os mapas e Eventos jogados diariamente.\n\n✅ BENEFÍCIOS OFERECIDOS:\n• Cálculo de cada partida de até 8 integrantes\n• Pontuação total, abates, taxa de abates\n• Tempo de sobrevivência, média de sobrevivência\n• Assistências, danos e quedas jogadas no dia\n\n🔧 DETALHES:\nObserve o desempenho de até 4 titulares e + 4 reservas em cada partida. Destaque de top 3 e gráficos.',
@@ -1845,7 +1845,7 @@ function showProductModal(productId) {
         // Seleção múltipla de mapas
         const hint = document.createElement('div'); hint.className = 'text-sm text-gray-600 mb-2'; hint.textContent = 'Selecione um ou mais mapas ou digite os nomes.';
         optContainer.appendChild(hint);
-        const maps = ['Bermuda', 'Purgatório', 'Kalahari', 'Nova Terra', 'Alpine'];
+        const maps = ['Bermuda', 'Purgatório', 'Kalahari', 'Nova Terra', 'Solara'];
         const grid = document.createElement('div'); grid.className = 'grid grid-cols-2 gap-2 mb-3';
         maps.forEach(m => {
             const label = document.createElement('label'); label.className = 'flex items-center gap-2';
@@ -1895,12 +1895,74 @@ function showProductModal(productId) {
     if (window.innerWidth <= 767) document.body.classList.add('modal-open-mobile');
 }
 
+const LEGACY_AERIAL_PRICES = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
+
+function getAerialProductConfig(productId, providedConfig = null) {
+    const scheduled = typeof scheduleConfig !== 'undefined' ? scheduleConfig[productId] : null;
+    return {
+        ...(products[productId] || {}),
+        ...(scheduled || {}),
+        ...(providedConfig || {})
+    };
+}
+
+function getAerialPriceOptions(config) {
+    if (!Array.isArray(config?.priceOptions)) return [];
+    return config.priceOptions
+        .map(option => ({
+            label: String(option?.label || '').trim(),
+            price: Number(option?.price)
+        }))
+        .filter(option => Number.isFinite(option.price) && option.price >= 0);
+}
+
+function getAerialPlanQuantity(label) {
+    const text = String(label || '');
+    const match = text.match(/^\s*(\d+)\b/) || text.match(/\b(\d+)\s*mapas?\b/i);
+    const quantity = match ? Number(match[1]) : 0;
+    return Number.isInteger(quantity) && quantity >= 1 && quantity <= 5 ? quantity : null;
+}
+
+function getAerialPrice(productId, quantity, providedConfig = null) {
+    const count = Math.max(1, Math.min(5, Math.round(Number(quantity) || 1)));
+    const config = getAerialProductConfig(productId, providedConfig);
+    const options = getAerialPriceOptions(config);
+    const matchingPlan = options.find(option => getAerialPlanQuantity(option.label) === count);
+    if (matchingPlan) return matchingPlan.price;
+
+    const defaultPrice = options[0]?.price ?? Number(config.price);
+    if (Number.isFinite(defaultPrice) && defaultPrice >= 0) return defaultPrice * count;
+    if (productId === 'imagens') return LEGACY_AERIAL_PRICES[count] || LEGACY_AERIAL_PRICES[1];
+    return 0;
+}
+
+function formatAerialPrice(value) {
+    return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function getAerialPriceSummary(productId, providedConfig = null) {
+    const options = getAerialPriceOptions(getAerialProductConfig(productId, providedConfig));
+    if (options.some(option => getAerialPlanQuantity(option.label) !== null)) {
+        return `Preços: ${options.map((option, index) =>
+            `${option.label || `Plano ${index + 1}`} ${formatAerialPrice(option.price)}`
+        ).join(' | ')}`;
+    }
+    if (options.length) return `Preço por mapa: ${formatAerialPrice(options[0].price)}`;
+    if (productId === 'imagens') {
+        return `Preços: ${Object.entries(LEGACY_AERIAL_PRICES)
+            .map(([quantity, price]) => `${quantity} ${quantity === '1' ? 'mapa' : 'mapas'} ${formatAerialPrice(price)}`)
+            .join(' | ')}`;
+    }
+    const config = getAerialProductConfig(productId, providedConfig);
+    return `Preço por mapa: ${formatAerialPrice(config.price)}`;
+}
+
 function updatePurchaseTotal(productId) {
     let total = 0;
     if (productId === 'imagens') {
-        const qty = Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
-        const pricing = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
-        total = pricing[qty] || 2;
+        const selectedCount = document.querySelectorAll('input[name="mapOption"]:checked').length;
+        const qty = selectedCount || Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
+        total = getAerialPrice(productId, qty);
     } else {
         const product = products[productId];
         total = Number((product.price || '0').replace(/[^0-9,]/g, '').replace(',', '.')) || 0;
@@ -2013,9 +2075,9 @@ async function payCurrentProductWithTokens() {
         // Calcular preço final (recalcular para imagens ao invés de confiar na UI)
         let total = 0;
         if (productId === 'imagens') {
-            const qty = Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
-            const pricing = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
-            total = pricing[qty] || 2;
+            const selectedCount = document.querySelectorAll('input[name="mapOption"]:checked').length;
+            const qty = selectedCount || Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
+            total = getAerialPrice(productId, qty);
             
         } else {
             // Para outros produtos, ler do display
@@ -2477,9 +2539,9 @@ async function handlePurchase(event) {
     // Calcular preço final (recalcular para imagens ao invés de confiar no UI)
     let totalNum = 0;
     if (currentProduct === 'imagens') {
-        const qty = Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
-        const pricing = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
-        totalNum = pricing[qty] || 2;
+        const selectedCount = document.querySelectorAll('input[name="mapOption"]:checked').length;
+        const qty = selectedCount || Math.max(1, Math.min(5, Number(document.getElementById('mapsQty')?.value || 1)));
+        totalNum = getAerialPrice(currentProduct, qty);
         
     } else {
         // Para outros produtos, ler do modal
@@ -3512,8 +3574,8 @@ function initChat() {
                 reply: 'A Sensibilidade para Free Fire custa R$ 14,90 e inclui configuração para PC, Android e iOS. Depois da compra, você encontra o produto em Minha Conta > Meus Produtos.'
             },
             {
-                match: ['imagens aéreas', 'mapa', 'mapas', 'calls', 'bermuda', 'purgatório', 'kalahari', 'nova terra', 'alpine'],
-                reply: 'As imagens aéreas começam em R$ 2,00 por mapa. Temos Bermuda, Purgatório, Kalahari, Nova Terra e Alpine. Depois da compra, elas ficam em Minha Conta > Meus Produtos.'
+                match: ['imagens aéreas', 'mapa', 'mapas', 'calls', 'bermuda', 'purgatório', 'kalahari', 'nova terra', 'solara'],
+                reply: 'As imagens aéreas começam em R$ 2,00 por mapa. Temos Bermuda, Purgatório, Kalahari, Nova Terra e Solara. Depois da compra, elas ficam em Minha Conta > Meus Produtos.'
             },
             {
                 match: ['planilha', 'planilhas', 'analise', 'análise', 'coach', 'analista'],
@@ -3655,8 +3717,8 @@ function initChat() {
             // Tentar responder com base em palavras-chave genéricas
             if (textLower.includes('planilha') || textLower.includes('analise') || textLower.includes('analise') || textLower.includes('coach') || textLower.includes('analista')) {
                 matchedReply = 'Planilhas de Análise: R$ 19,00. Para coaches e analistas. Inclui dados precisos e gráficos. Download em Minha Conta > Meus Produtos.';
-            } else if (textLower.includes('mapa') || textLower.includes('call') || textLower.includes('bermuda') || textLower.includes('purgatorio') || textLower.includes('kalahari') || textLower.includes('alpine') || textLower.includes('nova terra')) {
-                matchedReply = 'Imagens Aéreas: R$ 2,00 por mapa. Escolha: Bermuda, Purgatório, Kalahari, Nova Terra, Alpine. Baixe em Minha Conta > Meus Produtos.';
+            } else if (textLower.includes('mapa') || textLower.includes('call') || textLower.includes('bermuda') || textLower.includes('purgatorio') || textLower.includes('kalahari') || textLower.includes('solara') || textLower.includes('nova terra')) {
+                matchedReply = 'Imagens Aéreas: R$ 2,00 por mapa. Escolha: Bermuda, Purgatório, Kalahari, Nova Terra, Solara. Baixe em Minha Conta > Meus Produtos.';
             } else if (textLower.includes('evento') || textLower.includes('treino') || textLower.includes('xtreino') || textLower.includes('liga') || textLower.includes('camp') || textLower.includes('semanal')) {
                 matchedReply = '🎯 EVENTOS DISPONÍVEIS\n\n• XTREINO FREITAS — R$ 1,00 por vaga (1 token) | 14h–23h\n• XTREINO MODO LIGA — R$ 3,00 por vaga | 14h, 15h, 17h e 18h\n• CAMPEONATO FREITAS — R$ 8,00 por vaga (promoção no site; de R$ 10,00) | 19h–23h\n• SEMANAL FREITAS — R$ 3,50 por vaga | 20h, 21h e 22h\n\nConsulte a seção Eventos para ver os detalhes e reservar.';
             } else if (textLower.includes('conta') || textLower.includes('login') || textLower.includes('cadastro') || textLower.includes('registro')) {
@@ -4604,7 +4666,7 @@ function addProductOptions(productId) {
                         <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="bermuda" class="w-4 h-4"> <span>Bermuda</span></label>
                         <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="purgatorio" class="w-4 h-4"> <span>Purgatório</span></label>
                         <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="kalahari" class="w-4 h-4"> <span>Kalahari</span></label>
-                        <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="alpina" class="w-4 h-4"> <span>Alpine</span></label>
+                        <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="solara" class="w-4 h-4"> <span>Solara</span></label>
                         <label class="flex items-center gap-3 p-3 border rounded-lg bg-white"><input type="checkbox" name="mapOption" value="novaterra" class="w-4 h-4"> <span>Nova Terra</span></label>
                         </div>
                     <div class="mt-4 bg-blue-100 rounded-lg p-3">
@@ -4612,19 +4674,21 @@ function addProductOptions(productId) {
                             <svg class="w-4 h-4 text-blue-600 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                             </svg>
-                            <span class="text-sm text-blue-800 font-medium">Preços: 1 mapa R$2 | 2 por R$4 | 3 por R$5 | 4 por R$6 | 5 por R$7 • Selecionados: <b id="mapsCount">0</b> • Total: <b id="mapsPrice">R$ 0,00</b></span>
+                            <span class="text-sm text-blue-800 font-medium"><span id="aerialPricingSummary"></span> • Selecionados: <b id="mapsCount">0</b> • Total: <b id="mapsPrice">R$ 0,00</b></span>
                         </div>
                     </div>
                 </div>
             `;
             // Atualizar contagem/preço conforme seleção
             (function () {
-                const prices = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 }; // Ajustado: 4 mapas = R$ 6,00
+                const pricingSummary = document.getElementById('aerialPricingSummary');
+                if (pricingSummary) pricingSummary.textContent = getAerialPriceSummary(productId);
                 const update = () => {
                     const count = document.querySelectorAll('input[name="mapOption"]:checked').length;
-                    const price = prices[count] || (count > 5 ? prices[5] : 0);
+                    const price = count ? getAerialPrice(productId, count) : 0;
                     const c = document.getElementById('mapsCount'); if (c) c.textContent = String(count);
-                    const p = document.getElementById('mapsPrice'); if (p) p.textContent = `R$ ${price.toFixed(2)}`;
+                    const p = document.getElementById('mapsPrice'); if (p) p.textContent = formatAerialPrice(price);
+                    updateProductPrice(productId);
                 };
                 document.querySelectorAll('input[name="mapOption"]').forEach(i => i.addEventListener('change', update));
                 update();
@@ -4830,7 +4894,6 @@ function addProductOptions(productId) {
                         <i class="fas fa-map-marker-alt text-orange-400 text-sm"></i>
                         <span class="text-sm font-medium text-gray-800">${m.label}</span>
                     </label>`).join('');
-                const basePrice = (prodData.priceOptions?.[0]?.price) || prodData.price || 2;
                 container.innerHTML = `
                     <div class="bg-gradient-to-r from-orange-50 to-amber-50 rounded-xl p-6 border border-orange-100">
                         <div class="flex items-center mb-4">
@@ -4842,7 +4905,7 @@ function addProductOptions(productId) {
                         <div class="grid md:grid-cols-2 gap-3 mb-4">${mapsHtml}</div>
                         <div class="bg-orange-100 rounded-lg p-3">
                             <span class="text-sm text-orange-800 font-medium">
-                                Selecionados: <b id="aereasCount">0</b> •
+                                <span id="aereasPricingSummary"></span> • Selecionados: <b id="aereasCount">0</b> •
                                 Total: <b id="aereasPrice">R$ 0,00</b>
                             </span>
                         </div>
@@ -4850,7 +4913,11 @@ function addProductOptions(productId) {
                 const updateAereasPrice = () => {
                     const n = document.querySelectorAll('input[name="aereasMapOption"]:checked').length;
                     const el = document.getElementById('aereasCount'); if (el) el.textContent = String(n);
-                    const ep = document.getElementById('aereasPrice'); if (ep) ep.textContent = `R$ ${(n * basePrice).toFixed(2)}`;
+                    const summary = document.getElementById('aereasPricingSummary');
+                    if (summary) summary.textContent = getAerialPriceSummary(productId, prodData);
+                    const ep = document.getElementById('aereasPrice');
+                    if (ep) ep.textContent = formatAerialPrice(n ? getAerialPrice(productId, n, prodData) : 0);
+                    updateProductPrice(productId);
                 };
                 document.querySelectorAll('input[name="aereasMapOption"]').forEach(i => i.addEventListener('change', updateAereasPrice));
                 updateAereasPrice();
@@ -5010,11 +5077,12 @@ function updateProductPrice(productId) {
 
     let finalPrice = cfg.price;
 
-    if (productId === 'imagens') {
-        const qty = parseInt(document.getElementById('mapsQty')?.value || 1);
-        // Preços: 1 mapa R$2 | 2 por R$4 | 3 por R$5 | 5 por R$7
-        const prices = { 1: 2, 2: 4, 3: 5, 4: 5, 5: 7 };
-        finalPrice = prices[qty] || 2;
+    if (productId === 'imagens' || String(cfg.category || '').toLowerCase() === 'aereas') {
+        const optionName = productId === 'imagens' ? 'mapOption' : 'aereasMapOption';
+        const selectedCount = document.querySelectorAll(`input[name="${optionName}"]:checked`).length;
+        const typedCount = parseInt(document.getElementById('mapsQty')?.value || 1, 10);
+        const qty = selectedCount || typedCount;
+        finalPrice = getAerialPrice(productId, qty, cfg);
     }
 
     document.getElementById('schedPrice').textContent = finalPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -7878,10 +7946,8 @@ async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopag
         } else if (productId === 'imagens') {
             const selected = Array.from(document.querySelectorAll('input[name="mapOption"]:checked')).map(i => i.value);
             productOptions.maps = selected;
-            productOptions.quantity = selected.length || 1;
-            // Atualizar preço baseado na quantidade selecionada
-            const prices = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 }; // Ajustado: 4 mapas = R$ 6,00
-            finalPrice = prices[productOptions.quantity] || 2;
+            productOptions.quantity = selected.length || Math.max(1, Number(document.getElementById('mapsQty')?.value || 1));
+            finalPrice = getAerialPrice(productId, productOptions.quantity, cfg);
         } else if (productId === 'passe-booyah') {
             const playerId = document.getElementById('playerId')?.value || '';
             productOptions.playerId = playerId;
@@ -7919,9 +7985,7 @@ async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopag
                 }
                 productOptions.maps = selectedMaps;
                 productOptions.quantity = selectedMaps.length;
-                // Calcula preço com base na quantidade × preço base
-                const basePrice = (prodInfo.priceOptions?.[0]?.price) || prodInfo.price || 2;
-                finalPrice = selectedMaps.length * basePrice;
+                finalPrice = getAerialPrice(productId, selectedMaps.length, prodInfo);
             } else if (isPasse) {
                 productOptions.gameNick = document.getElementById('gameNick')?.value?.trim() || '';
                 productOptions.gameId = document.getElementById('gameId')?.value?.trim() || '';
@@ -10779,7 +10843,10 @@ function setScheduleConfig(productId, product) {
         image: product.image,
         category: product.category,
         downloadLink: product.downloadLink,
-        downloadLinks: product.downloadLinks || {}
+        downloadLinks: product.downloadLinks || {},
+        priceOptions: Array.isArray(product.priceOptions)
+            ? product.priceOptions
+            : (scheduleConfig[productId]?.priceOptions || [])
     };
     if (scheduleConfig[productId]) {
         scheduleConfig[productId] = { ...scheduleConfig[productId], ...base,
@@ -10801,7 +10868,10 @@ function setProducts(productId, product) {
         benefits: product.benefits,
         image: product.image,
         category: product.category,
-        downloadLink: product.downloadLink
+        downloadLink: product.downloadLink,
+        priceOptions: Array.isArray(product.priceOptions)
+            ? product.priceOptions
+            : (products[productId]?.priceOptions || [])
     };
     if (products[productId]) {
         products[productId] = { ...products[productId], ...base,
