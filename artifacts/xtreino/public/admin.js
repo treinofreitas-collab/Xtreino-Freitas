@@ -10918,6 +10918,48 @@ window.loadCouponUsage = loadCouponUsage;
 // ==================== SISTEMA DE AFILIADOS - ADMIN ====================
 
 // Variáveis globais para afiliados
+const AFFILIATE_COMMISSION_PRODUCTS = [
+    { id: 'imagens', label: 'Imagens Aéreas', suggestedRate: 20 },
+    { id: 'planilhas', label: 'Planilhas de Análise', suggestedRate: 20 },
+    { id: 'sensibilidades', label: 'Sensibilidades Pro', suggestedRate: 20 },
+    { id: 'passe-booyah', label: 'Passe de Elite', suggestedRate: 10 }
+];
+
+function getAffiliateProductRateSummary(rates = {}) {
+    return AFFILIATE_COMMISSION_PRODUCTS
+        .filter(product => Object.prototype.hasOwnProperty.call(rates, product.id))
+        .map(product => `${product.label}: ${Number(rates[product.id])}%`)
+        .join(' · ');
+}
+
+function setAffiliateProductCommissionControls(rates = {}) {
+    const hasOverrides = AFFILIATE_COMMISSION_PRODUCTS.some(product =>
+        Object.prototype.hasOwnProperty.call(rates, product.id)
+    );
+    const details = document.getElementById('affiliateProductCommissionDetails');
+    if (details) details.open = hasOverrides;
+
+    AFFILIATE_COMMISSION_PRODUCTS.forEach(product => {
+        const checkbox = document.querySelector(`[data-affiliate-product-id="${product.id}"]`);
+        const input = document.querySelector(`[data-affiliate-product-rate="${product.id}"]`);
+        if (!checkbox || !input) return;
+        const enabled = Object.prototype.hasOwnProperty.call(rates, product.id);
+        checkbox.checked = enabled;
+        input.value = enabled ? String(rates[product.id]) : String(product.suggestedRate);
+        input.disabled = !enabled;
+        input.required = enabled;
+    });
+}
+
+function toggleAffiliateProductCommission(checkbox) {
+    const input = checkbox?.closest('[data-affiliate-commission-product]')?.querySelector('input[type="number"]');
+    if (!input) return;
+    input.disabled = !checkbox.checked;
+    input.required = checkbox.checked;
+}
+
+window.toggleAffiliateProductCommission = toggleAffiliateProductCommission;
+
 let affiliatesData = [];
 let affiliateSalesData = [];
 const affiliateSalesCache = new Map();
@@ -10988,9 +11030,12 @@ async function loadAffiliates() {
                 id: doc.id,
                 email: data.email || '',
                 name: data.name || data.displayName || data.email?.split('@')[0] || 'N/A',
-                commissionRate: data.commissionRate || 10,
-                commissionRateEvents: data.commissionRateEvents || data.commissionRate || 10,
-                commissionRateProducts: data.commissionRateProducts || data.commissionRate || 10,
+                commissionRate: data.commissionRate ?? 10,
+                commissionRateEvents: data.commissionRateEvents ?? data.commissionRate ?? 10,
+                commissionRateProducts: data.commissionRateProducts ?? data.commissionRate ?? 10,
+                commissionRatesByProduct: data.commissionRatesByProduct && typeof data.commissionRatesByProduct === 'object'
+                    ? { ...data.commissionRatesByProduct }
+                    : {},
                 status: data.affiliateStatus || 'active',
                 affiliateStatus: data.affiliateStatus || 'active',
                 managerId: data.managerId || null,
@@ -11170,6 +11215,8 @@ function renderAffiliatesRows(affiliatesList, tbody) {
         const managerBadge = affiliate.managerEmail
             ? `<div class="mt-1"><span class="px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded text-xs">👔 ${affiliate.managerEmail.split('@')[0]} (${affiliate.managerCommissionRate ?? 10}%)</span></div>`
             : '';
+        const productRateSummary = getAffiliateProductRateSummary(affiliate.commissionRatesByProduct);
+        const baseProductRate = affiliate.commissionRateProducts ?? affiliate.commissionRate ?? 10;
 
         return `
             <tr class="border-b border-gray-100 hover:bg-gray-50">
@@ -11179,8 +11226,9 @@ function renderAffiliatesRows(affiliatesList, tbody) {
                     ${managerBadge}
                 </td>
                 <td class="py-2 px-2 text-xs">
-                    <div>Eventos: ${affiliate.commissionRateEvents || affiliate.commissionRate || 10}%</div>
-                    <div class="text-gray-500">Produtos: ${affiliate.commissionRateProducts || affiliate.commissionRate || 10}%</div>
+                    <div>Eventos: ${affiliate.commissionRateEvents ?? affiliate.commissionRate ?? 10}%</div>
+                    <div class="text-gray-500">Produtos (padrão): ${baseProductRate}%</div>
+                    ${productRateSummary ? `<div class="mt-1 text-gray-500">${productRateSummary}</div>` : ''}
                 </td>
                 <td class="py-2 px-2 text-xs">${loaded ? totalSales : '—'}</td>
                 <td class="py-2 px-2 text-xs font-medium">${loaded ? `R$ ${totalCommission.toFixed(2)}` : '—'}</td>
@@ -11374,6 +11422,7 @@ function openCreateAffiliateModal() {
         if (title) title.textContent = 'Criar Novo Afiliado';
         if (form) form.reset();
         if (editId) editId.value = '';
+        setAffiliateProductCommissionControls({});
     }
 }
 
@@ -11403,6 +11452,22 @@ async function createOrUpdateAffiliate(event) {
     const editId = document.getElementById('affiliateEditId')?.value;
     const managerEmail = (document.getElementById('affiliateManagerEmail')?.value || '').trim().toLowerCase() || null;
     const managerCommissionRate = managerEmail ? parseFloat(document.getElementById('affiliateManagerCommissionRate')?.value || 10) : null;
+    const existingAffiliate = affiliatesData.find(affiliate => affiliate.id === editId);
+    const commissionRatesByProduct = { ...(existingAffiliate?.commissionRatesByProduct || {}) };
+
+    for (const product of AFFILIATE_COMMISSION_PRODUCTS) {
+        const checkbox = document.querySelector(`[data-affiliate-product-id="${product.id}"]`);
+        const input = document.querySelector(`[data-affiliate-product-rate="${product.id}"]`);
+        delete commissionRatesByProduct[product.id];
+        if (!checkbox?.checked) continue;
+        const rawRate = String(input?.value ?? '').trim();
+        const rate = Number(rawRate);
+        if (!rawRate || !Number.isFinite(rate) || rate < 0 || rate > 100) {
+            showToast('error', `Informe uma comissão entre 0 e 100% para ${product.label}.`, 'Erro');
+            return;
+        }
+        commissionRatesByProduct[product.id] = rate;
+    }
 
     if (!email) {
         showToast('error', 'Email é obrigatório', 'Erro');
@@ -11451,6 +11516,7 @@ async function createOrUpdateAffiliate(event) {
             commissionRate: commissionRateEvents,
             commissionRateEvents: commissionRateEvents,
             commissionRateProducts: commissionRateProducts,
+            commissionRatesByProduct,
             affiliateStatus: status,
             managerId: managerId || null,
             managerEmail: managerEmail || null,
@@ -11459,9 +11525,10 @@ async function createOrUpdateAffiliate(event) {
         });
 
         const gerenteMsg = managerEmail ? ` | gerente: ${managerEmail} (${managerCommissionRate}%)` : '';
+        const productRatesMsg = getAffiliateProductRateSummary(commissionRatesByProduct);
         await logAdminAction('manage_affiliate', editId
-            ? `Editou afiliado ${email}${gerenteMsg}`
-            : `Criou afiliado ${email} — eventos:${commissionRateEvents}% produtos:${commissionRateProducts}%${gerenteMsg}`);
+            ? `Editou afiliado ${email}${productRatesMsg ? ` — ${productRatesMsg}` : ''}${gerenteMsg}`
+            : `Criou afiliado ${email} — eventos:${commissionRateEvents}% produtos:${commissionRateProducts}%${productRatesMsg ? ` — ${productRatesMsg}` : ''}${gerenteMsg}`);
 
         await loadAffiliates();
         closeCreateAffiliateModal();
@@ -11489,8 +11556,9 @@ function editAffiliate(affiliateId) {
         modal.classList.remove('hidden');
         if (title) title.textContent = 'Editar Afiliado';
         if (emailInput) emailInput.value = affiliate.email;
-        if (commissionEventsInput) commissionEventsInput.value = affiliate.commissionRateEvents || affiliate.commissionRate || 10;
-        if (commissionProductsInput) commissionProductsInput.value = affiliate.commissionRateProducts || affiliate.commissionRate || 10;
+        if (commissionEventsInput) commissionEventsInput.value = affiliate.commissionRateEvents ?? affiliate.commissionRate ?? 10;
+        if (commissionProductsInput) commissionProductsInput.value = affiliate.commissionRateProducts ?? affiliate.commissionRate ?? 10;
+        setAffiliateProductCommissionControls(affiliate.commissionRatesByProduct || {});
         if (statusSelect) statusSelect.value = affiliate.status;
         if (editId) editId.value = affiliateId;
 
@@ -11586,7 +11654,8 @@ async function viewAffiliateDetails(affiliateId) {
                 </div>
                 <div style="text-align:center">
                     <div style="font-size:11px;color:#6b7280;margin-bottom:2px">Comissão</div>
-                    <div style="font-size:14px;font-weight:600;color:#374151">Eventos ${affiliate.commissionRateEvents || affiliate.commissionRate || 10}% / Prod. ${affiliate.commissionRateProducts || affiliate.commissionRate || 10}%</div>
+                    <div style="font-size:14px;font-weight:600;color:#374151">Eventos ${affiliate.commissionRateEvents ?? affiliate.commissionRate ?? 10}% / Prod. padrão ${affiliate.commissionRateProducts ?? affiliate.commissionRate ?? 10}%</div>
+                    ${getAffiliateProductRateSummary(affiliate.commissionRatesByProduct) ? `<div style="font-size:11px;color:#6b7280;margin-top:4px">${getAffiliateProductRateSummary(affiliate.commissionRatesByProduct)}</div>` : ''}
                 </div>
             </div>
 
@@ -11743,6 +11812,7 @@ async function deleteAffiliate(affiliateId, affiliateName) {
             commissionRate: deleteField(),
             commissionRateEvents: deleteField(),
             commissionRateProducts: deleteField(),
+            commissionRatesByProduct: deleteField(),
         });
 
         affiliatesData = affiliatesData.filter(a => a.id !== affiliateId);

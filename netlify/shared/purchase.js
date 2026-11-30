@@ -138,6 +138,7 @@ async function productPrice(db, order) {
   const key = options.platform === "android" ? options.brand : options.platform;
   return {
     cents,
+    productId: id,
     title: product.name || id,
     downloadLink: product.downloadLinks?.[key] || product.downloadLinks?.[options.platform] || product.downloadLink || "",
     productCategory: product.category || "",
@@ -341,7 +342,11 @@ async function buildPurchase(uid, body, method) {
     ...(affiliateRef ? { affiliateId: affiliateRef.id } : {}),
     customerEmail: firstSource.email || firstSource.buyerEmail || firstSource.customer || null,
     customerName: firstSource.teamName || firstSource.customerName || null,
-    ...(product ? { downloadLink: product.downloadLink, productCategory: product.productCategory } : {}),
+    ...(product ? {
+      productId: product.productId,
+      downloadLink: product.downloadLink,
+      productCategory: product.productCategory,
+    } : {}),
   };
   return { db, checkoutRef, checkout, sources, existing: false };
 }
@@ -889,7 +894,11 @@ async function settlePurchase(transaction, reference, {
     const affiliate = affiliateSnap?.exists ? affiliateSnap.data() : null;
     const buyerEmail = String(checkout.customerEmail || sources[0]?.data()?.email || "").toLowerCase();
     const saleTitle = String(checkout.title || "");
-    const isShirt = checkout.kind === "product" && /camisa|manto/i.test(saleTitle);
+    const productId = String(checkout.productId || sources[0]?.data()?.productId || "").trim().toLowerCase();
+    const isShirt = checkout.kind === "product" && (
+      ["camisa", "camisa-oficial", "camiseta", "camiseta-oficial"].includes(productId)
+      || /camisa|camiseta|manto|shirt/i.test(saleTitle)
+    );
     if (
       affiliate
       && affiliate.role === "Afiliado"
@@ -899,10 +908,18 @@ async function settlePurchase(transaction, reference, {
       && !isShirt
       && !affiliateSaleSnap?.exists
     ) {
+      const productRates = affiliate.commissionRatesByProduct
+        && typeof affiliate.commissionRatesByProduct === "object"
+        && !Array.isArray(affiliate.commissionRatesByProduct)
+        ? affiliate.commissionRatesByProduct
+        : {};
+      const productRate = Object.prototype.hasOwnProperty.call(productRates, productId)
+        ? productRates[productId]
+        : undefined;
       const commissionRate = Number(
         checkout.kind === "event"
-          ? (affiliate.commissionRateEvents || affiliate.commissionRate || 10)
-          : (affiliate.commissionRateProducts || affiliate.commissionRate || 10),
+          ? (affiliate.commissionRateEvents ?? affiliate.commissionRate ?? 10)
+          : (productRate ?? affiliate.commissionRateProducts ?? affiliate.commissionRate ?? 10),
       );
       const saleValue = Number(checkout.amountCents) / 100;
       const commissionAmount = saleValue * commissionRate / 100;
@@ -915,6 +932,7 @@ async function settlePurchase(transaction, reference, {
       ) {
         affiliateCommission = {
           affiliateId: affiliateRef.id,
+          ...(productId ? { productId } : {}),
           saleValue,
           commissionRate,
           commissionAmount,
@@ -1029,6 +1047,7 @@ async function settlePurchase(transaction, reference, {
       transaction.create(affiliateSaleRef, {
         affiliateId: affiliateCommission.affiliateId,
         orderId: reference,
+        ...(affiliateCommission.productId ? { productId: affiliateCommission.productId } : {}),
         customerEmail: checkout.customerEmail || null,
         customerName: checkout.customerName || null,
         productName: checkout.title || "",
@@ -1048,6 +1067,7 @@ async function settlePurchase(transaction, reference, {
         sourceAffiliateId: managerCommission.sourceAffiliateId,
         sourceAffiliateEmail: checkout.customerEmail || null,
         orderId: reference,
+        ...(affiliateCommission.productId ? { productId: affiliateCommission.productId } : {}),
         customerEmail: checkout.customerEmail || null,
         customerName: checkout.customerName || null,
         productName: checkout.title || "",

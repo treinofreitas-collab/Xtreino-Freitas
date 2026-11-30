@@ -292,6 +292,7 @@ test("affiliate commissions are created by the server only after payment and are
     {
       affiliateId: "affiliate",
       orderId: "digital_one",
+      productId: "planilhas",
       customerEmail: null,
       customerName: null,
       productName: "Planilhas",
@@ -309,6 +310,28 @@ test("affiliate commissions are created by the server only after payment and are
   const retried = await completePurchase("digital_one", { payment: payment("digital_one") });
   assert.equal(retried.status, "already_paid");
   assert.equal(currentDb.read("affiliate_sales/purchase_digital_one").commissionAmount, 1);
+});
+
+test("affiliate product-specific commission overrides the digital-products default", async () => {
+  const seed = productSeed();
+  seed["orders/one"].affiliateCode = "affiliate";
+  seed["users/affiliate"] = {
+    role: "Afiliado",
+    affiliateStatus: "active",
+    email: "affiliate@example.com",
+    commissionRateProducts: 12.5,
+    commissionRatesByProduct: { planilhas: 20 },
+  };
+  currentDb = fakeDatabase(seed);
+
+  await preparePurchase("buyer", { external_reference: "digital_one", unit_price: 8 }, "mercadopago");
+  const result = await completePurchase("digital_one", { payment: payment("digital_one") });
+  const sale = currentDb.read("affiliate_sales/purchase_digital_one");
+
+  assert.equal(result.status, "paid");
+  assert.equal(sale.productId, "planilhas");
+  assert.equal(sale.commissionRate, 20);
+  assert.equal(sale.commissionAmount, 1.6);
 });
 
 test("insufficient balance or a missing source rolls back everything", async () => {
