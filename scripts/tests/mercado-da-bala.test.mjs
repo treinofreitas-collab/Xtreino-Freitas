@@ -404,10 +404,29 @@ test("pedido de contato só é criado para perfil sem link e mantém o link priv
   const auth = { currentUser: { uid: "team-1" } };
   const sdk = {
     doc: (_db, collection, id) => ({ collection, id }),
+    collection: (_db, name) => name,
+    where: (field, operator, value) => ({ type: "where", field, operator, value }),
+    limit: value => ({ type: "limit", value }),
+    query: (...parts) => parts,
     getDoc: async ref => ({
       exists: () => documents.has(key(ref)),
       data: () => documents.get(key(ref))
     }),
+    getDocs: async queryParts => {
+      const filters = queryParts.filter(part => part.type === "where");
+      const maxResults = queryParts.find(part => part.type === "limit")?.value ?? Infinity;
+      const docs = [...documents.entries()]
+        .filter(([path, data]) =>
+          path.startsWith("market_contact_requests/") &&
+          filters.every(filter => data[filter.field] === filter.value)
+        )
+        .slice(0, maxResults)
+        .map(([path, data]) => ({
+          id: path.slice("market_contact_requests/".length),
+          data: () => data
+        }));
+      return { docs };
+    },
     writeBatch: () => {
       const operations = [];
       return {

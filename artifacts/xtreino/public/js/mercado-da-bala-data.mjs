@@ -479,10 +479,17 @@ export function createMercadoDaBalaService({ auth, db, sdk } = {}) {
       }
 
       const requestId = `${playerId}__${uid}`;
-      const requestRef = sdk.doc(db, "market_contact_requests", requestId);
-      const existingRequest = await sdk.getDoc(requestRef);
-      if (existingRequest.exists()) throw new Error("Você já enviou um pedido de contato para este jogador.");
+      const existingRequests = await sdk.getDocs(sdk.query(
+        sdk.collection(db, "market_contact_requests"),
+        sdk.where("senderUid", "==", uid),
+        sdk.where("recipientUid", "==", playerId),
+        sdk.limit(1)
+      ));
+      if (existingRequests.docs.length > 0) {
+        throw new Error("Você já enviou um pedido de contato para este jogador.");
+      }
 
+      const requestRef = sdk.doc(db, "market_contact_requests", requestId);
       const batch = sdk.writeBatch(db);
       batch.set(requestRef, {
         senderUid: uid,
