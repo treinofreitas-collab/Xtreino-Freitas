@@ -42,6 +42,19 @@ test("registration reads require authentication and ownership or an authorized r
   }
 });
 
+test("Vendedor is restricted to their own Seller Central data", () => {
+  for (const path of rulePaths) {
+    const rules = readFileSync(path, "utf8");
+    assert.doesNotMatch(rules, /isVendedor\(\)/);
+    assert.match(rules, /function isSellerCentralUser\(\)[\s\S]*?role in \['vendedor','Vendedor','VENDEDOR'\]/);
+    assert.match(rules, /function canReadAll\(\)[\s\S]*?return[^;]*isOperador\(\)/);
+    assert.doesNotMatch(rules.match(/function canReadAll\(\)[\s\S]*?\n    \}/)?.[0] || "", /isSellerCentralUser|isVendedor/);
+    const sellerOrders = matchBlock(rules, "seller_orders");
+    assert.match(sellerOrders, /isSellerCentralUser\(\) && resource\.data\.sellerUid == request\.auth\.uid/);
+    assert.match(sellerOrders, /allow create, update, delete: if false;/);
+  }
+});
+
 test("clients cannot create affiliate commissions directly", () => {
   for (const path of rulePaths) {
     const rules = readFileSync(path, "utf8");

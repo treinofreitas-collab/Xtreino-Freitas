@@ -26,6 +26,7 @@ const routes: Record<string, string> = {
   "check-payment-status": "confirm-purchase",
   "check-pix-status": "confirm-purchase",
   "pay-with-tokens": "pay-with-tokens",
+  "seller-central": "seller-central",
   "mp-webhook": "mp-webhook",
 };
 for (const [route, handlerName] of Object.entries(routes)) {

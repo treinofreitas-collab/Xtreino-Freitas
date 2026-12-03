@@ -337,6 +337,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     ceo: ['sectionKPIs','sectionFilters','sectionCharts','sectionUsers','sectionOrders',
           'sectionTokenStats','sectionUsersManagement','sectionTokens','sectionCoupons',
           'sectionCouponUsage','sectionAffiliates','sectionAffiliateSales','sectionAffiliatePayouts',
+          'sectionSellerCentral',
           'sectionPasseBooyah','sectionHighlights','sectionNews',
           'sectionProducts','sectionEvents','sectionMarketReports','sectionShirtOrders',
           'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionFreefireScoring','sectionSpecLogos',
@@ -352,20 +353,17 @@ window.showWarningToast = function(message, title = 'Atenção') {
     // GERENTE: tudo, EXCETO aba principal completa (KPIs, filtros, gráficos, pedidos, tokenStats)
     gerente: ['sectionUsers','sectionUsersManagement',
               'sectionTokens','sectionCoupons','sectionCouponUsage','sectionAffiliates',
-               'sectionAffiliateSales','sectionAffiliatePayouts','sectionPasseBooyah',
+               'sectionAffiliateSales','sectionAffiliatePayouts','sectionSellerCentral','sectionPasseBooyah',
               'sectionHighlights','sectionNews','sectionProducts','sectionEvents',
               'sectionShirtOrders','sectionSchedules','sectionEventLinks',
               'sectionAdminHistory','sectionFreefireScoring','sectionSpecLogos',
               'sectionRanking'],
     // DESIGNER: apenas conteúdo (destaques, notícias, produtos, eventos) — sem camisas, sem horários
     designer: ['sectionHighlights','sectionNews','sectionProducts','sectionEvents'],
-    // VENDEDOR: usuários + financeiro (sem aba principal) + camisas + produtos
-    vendedor: ['sectionUsers','sectionUsersManagement',
-               'sectionTokens','sectionCoupons','sectionCouponUsage','sectionAffiliates',
-               'sectionAffiliateSales','sectionAffiliatePayouts','sectionPasseBooyah','sectionShirtOrders',
-               'sectionProducts'],
+    // VENDEDOR: somente a Central de Vendedores
+    vendedor: ['sectionSellerCentral'],
     // ADMIN: somente o placar do Free Fire
-    admin: ['sectionFreefireScoring','sectionRanking'],
+    admin: ['sectionFreefireScoring'],
     // STAFF: eventos
     staff: ['sectionEvents'],
     // MODERADOR: igual ao staff
@@ -388,7 +386,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
   const ALL_SECTIONS = ['sectionKPIs','sectionFilters','sectionCharts','sectionUsers','sectionOrders',
     'sectionTokenStats','sectionUsersManagement','sectionTokens','sectionCoupons','sectionCouponUsage',
-    'sectionAffiliates','sectionAffiliateSales','sectionAffiliatePayouts','sectionAffiliatePanel','sectionPasseBooyah',
+    'sectionAffiliates','sectionAffiliateSales','sectionAffiliatePayouts','sectionAffiliatePanel','sectionSellerCentral','sectionPasseBooyah',
     'sectionHighlights','sectionNews','sectionProducts','sectionEvents','sectionShirtOrders',
     'sectionMarketReports',
     'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionFreefireScoring','sectionSpecLogos',
@@ -560,10 +558,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     ceo:      null,   // edição total
     socio:    [],     // somente leitura
     gerente:  null,   // edição total nas seções visíveis
-    vendedor: ['#sectionUsers','#sectionUsersManagement',
-               '#sectionTokens','#sectionCoupons','#sectionCouponUsage','#sectionAffiliates',
-               '#sectionAffiliateSales','#sectionPasseBooyah','#sectionShirtOrders',
-               '#sectionProducts'],
+    vendedor: ['#sectionSellerCentral','#adminSidebarToggle','#btnRefreshRole','#btnLogout'],
     designer: ['#sectionHighlights','#sectionNews','#sectionProducts','#sectionEvents'],
     staff:    ['#sectionEvents'],
     moderador:['#sectionEvents'],
@@ -573,8 +568,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                '#sectionProducts','#sectionSpecLogos'],
     suporte:  ['#sectionTokens','#sectionShirtOrders'],
     streamer: ['#sectionSpecLogos', '.sidebar-link', '#btnLogout'],
-    admin:    ['#sectionFreefireScoring','#sectionRanking',
-               '.sidebar-link','#adminSidebarToggle','#btnLogout'],
+    admin:    ['#sectionFreefireScoring','.sidebar-link','#adminSidebarToggle','#btnLogout'],
   };
 
   function controlEditPermissions(userRole) {
@@ -759,7 +753,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
             <option value="Ceo" ${(user.role||'').toLowerCase() === 'ceo' ? 'selected' : ''}>CEO – Acesso Total</option>
             <option value="Socio" ${(user.role||'').toLowerCase() === 'socio' ? 'selected' : ''}>SOCIO – Visualização Total</option>
             <option value="Gerente" ${(user.role||'').toLowerCase() === 'gerente' ? 'selected' : ''}>Gerente – Sem Dashboard/Pagamentos</option>
-            <option value="Vendedor" ${(user.role||'').toLowerCase() === 'vendedor' ? 'selected' : ''}>Vendedor – Pedidos/Tokens/Passes</option>
+            <option value="Vendedor" ${(user.role||'').toLowerCase() === 'vendedor' ? 'selected' : ''}>Vendedor – Central de Vendedores</option>
             <option value="Designer" ${['designer','design','desgin'].includes((user.role||'').toLowerCase()) ? 'selected' : ''}>Designer – Produtos/Eventos/Conteúdo</option>
             <option value="Staff" ${['staff','admin'].includes((user.role||'').toLowerCase()) ? 'selected' : ''}>Staff – Eventos</option>
           </select>
@@ -15436,6 +15430,791 @@ window.onEvtImageSelected = onEvtImageSelected;
 window.onEvtImageUrlInput = onEvtImageUrlInput;
 window.clearEvtImage = clearEvtImage;
 window.onEvtEntradaChange = onEvtEntradaChange;
+
+// ========== CENTRAL DE VENDEDORES ==========
+let sellerCentralState = { mode: '', self: null, admin: null, events: [] };
+
+function sellerCentralEscape(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]);
+}
+
+function sellerCentralMoney(cents) {
+    return (Number(cents || 0) / 100).toLocaleString('pt-BR', {
+        style: 'currency', currency: 'BRL',
+    });
+}
+
+function sellerCentralDate(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('pt-BR', {
+        dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo',
+    });
+}
+
+function sellerCentralDateKey(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('en', {
+        timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+}
+
+function sellerCentralLabel(status) {
+    const labels = {
+        paid: 'Pago', pending: 'Pendente', creating: 'Preparando Pix',
+        cancelled: 'Cancelado', rejected: 'Recusado', expired: 'Expirado',
+        refunded: 'Reembolsado', charged_back: 'Contestado',
+        none: 'Sem comissão', pending_commission: 'Aguardando liberação',
+        available: 'Disponível', reversed: 'Estornada',
+        requested: 'Solicitado', in_review: 'Em análise',
+        approved: 'Aprovado', processing: 'Em processamento',
+    };
+    return labels[status] || status || '—';
+}
+
+function sellerCentralNotice(message, type = 'info') {
+    const element = document.getElementById('sellerCentralStatus');
+    if (!element) return;
+    const colors = {
+        success: 'bg-emerald-50 border border-emerald-200 text-emerald-800',
+        error: 'bg-red-50 border border-red-200 text-red-800',
+        info: 'bg-blue-50 border border-blue-200 text-blue-800',
+    };
+    element.className = `mb-4 rounded-lg px-3 py-2 text-sm ${colors[type] || colors.info}`;
+    element.textContent = message;
+    element.classList.remove('hidden');
+}
+
+async function sellerCentralRequest(action, payload = {}) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user) throw new Error('Faça login novamente para acessar a Central.');
+    const token = await user.getIdToken();
+    const response = await fetch('/.netlify/functions/seller-central', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action, ...payload }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Não foi possível concluir esta ação.');
+    return data;
+}
+
+function sellerEventPriceCents(event) {
+    const price = Number(event?.preco);
+    return String(event?.entrada || '').toUpperCase() === 'PAGO'
+        && Number.isFinite(price) && price > 0
+        ? Math.round(price * 100)
+        : 0;
+}
+
+async function loadSellerEvents() {
+    const select = document.getElementById('sellerEventSelect');
+    if (!select || !window.firebaseDb) return;
+    select.innerHTML = '<option value="">Carregando eventos...</option>';
+    try {
+        const { collection, getDocs, query, where } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const snapshot = await getDocs(query(
+            collection(window.firebaseDb, 'adminEvents'),
+            where('status', '==', 'Aberto')
+        ));
+        sellerCentralState.events = snapshot.docs
+            .map(document => ({ id: document.id, ...document.data() }))
+            .filter(event => sellerEventPriceCents(event) > 0)
+            .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+        if (!sellerCentralState.events.length) {
+            select.innerHTML = '<option value="">Nenhum evento pago aberto</option>';
+            updateSellerOrderSummary();
+            return;
+        }
+        select.innerHTML = '<option value="">Selecione um evento</option>' + sellerCentralState.events.map(event =>
+            `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name || event.id)} · ${sellerCentralMoney(sellerEventPriceCents(event))}/vaga</option>`
+        ).join('');
+        updateSellerOrderSummary();
+    } catch (error) {
+        select.innerHTML = '<option value="">Falha ao carregar eventos</option>';
+        sellerCentralNotice(error.message || 'Não foi possível carregar os eventos.', 'error');
+    }
+}
+
+function updateSellerOrderSummary() {
+    const event = sellerCentralState.events.find(item => item.id === document.getElementById('sellerEventSelect')?.value);
+    const quantity = Math.max(1, Math.floor(Number(document.getElementById('sellerQuantity')?.value) || 1));
+    const summary = document.getElementById('sellerOrderSummary');
+    if (!summary) return;
+    if (!event) {
+        summary.textContent = 'Selecione um evento para ver o valor.';
+        return;
+    }
+    const total = sellerEventPriceCents(event) * quantity;
+    const mode = document.getElementById('sellerFulfillmentSelect')?.value === 'booking'
+        ? 'A reserva só será confirmada após validação do pagamento.'
+        : 'A inscrição será concluída manualmente após a confirmação do pagamento.';
+    summary.textContent = `${quantity} vaga(s) · ${sellerCentralMoney(total)} estimados · ${mode}`;
+}
+
+function updateSellerCategoryOptions() {
+    const event = sellerCentralState.events.find(item => item.id === document.getElementById('sellerEventSelect')?.value);
+    const field = document.getElementById('sellerCategoryField');
+    const select = document.getElementById('sellerCategorySelect');
+    if (!field || !select) return;
+    const categories = Array.isArray(event?.categories) ? event.categories
+        : Array.isArray(event?.modalidades) ? event.modalidades
+            : Array.isArray(event?.categoryOptions) ? event.categoryOptions
+                : Array.isArray(event?.category) ? event.category : [];
+    field.classList.toggle('hidden', categories.length === 0);
+    select.required = categories.length > 0;
+    select.innerHTML = '<option value="">Selecione</option>' + categories.map(item => {
+        const value = typeof item === 'string' ? item
+            : String(item?.id ?? item?.value ?? item?.name ?? item?.label ?? '');
+        const label = typeof item === 'string' ? item
+            : String(item?.label ?? item?.name ?? item?.value ?? '');
+        return `<option value="${sellerCentralEscape(value)}">${sellerCentralEscape(label)}</option>`;
+    }).join('');
+}
+
+function toggleSellerBookingFields() {
+    const booking = document.getElementById('sellerFulfillmentSelect')?.value === 'booking';
+    const fields = document.getElementById('sellerBookingFields');
+    if (fields) fields.classList.toggle('hidden', !booking);
+    const date = document.getElementById('sellerBookingDate');
+    const hour = document.getElementById('sellerBookingHour');
+    const names = document.getElementById('sellerTeamNames');
+    if (date) date.required = booking;
+    if (hour) hour.required = booking;
+    if (names) names.required = false;
+    updateSellerOrderSummary();
+}
+
+function populateSellerBookingHours() {
+    const select = document.getElementById('sellerBookingHour');
+    if (!select || select.options.length) return;
+    select.innerHTML = Array.from({ length: 24 }, (_, hour) => {
+        const label = `${String(hour).padStart(2, '0')}:00`;
+        return `<option value="${hour}">${label}</option>`;
+    }).join('');
+}
+
+function renderSellerPix(result) {
+    const panel = document.getElementById('sellerPixPanel');
+    const code = document.getElementById('sellerPixCode');
+    const qr = document.getElementById('sellerPixQr');
+    if (!panel || !code || !qr) return;
+    code.value = result.qrCode || '';
+    document.getElementById('sellerPixDetails').textContent =
+        `${result.eventName || 'Evento'} · ${Number(result.quantity || 1)} vaga(s) · ${sellerCentralMoney(result.amountCents)} · ${sellerCentralLabel(result.paymentStatus || 'pending')} · Pedido ${result.reference}`;
+    if (result.qrCodeBase64) {
+        qr.src = `data:image/png;base64,${result.qrCodeBase64}`;
+        qr.classList.remove('hidden');
+    } else {
+        qr.removeAttribute('src');
+        qr.classList.add('hidden');
+    }
+    const expiry = result.expiresAt ? new Date(result.expiresAt) : null;
+    document.getElementById('sellerPixExpiry').textContent = expiry && !Number.isNaN(expiry.getTime())
+        ? `Pix válido até ${expiry.toLocaleString('pt-BR')}.`
+        : 'Compartilhe o código Pix com o cliente.';
+    panel.classList.remove('hidden');
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+window.copySellerPixCode = async function() {
+    const value = document.getElementById('sellerPixCode')?.value || '';
+    if (!value) return sellerCentralNotice('Não há código Pix para copiar.', 'error');
+    try {
+        await navigator.clipboard.writeText(value);
+    } catch (_) {
+        const input = document.getElementById('sellerPixCode');
+        input?.select();
+        document.execCommand('copy');
+    }
+    sellerCentralNotice('Código Pix copiado. Envie-o ao cliente para pagamento.', 'success');
+};
+
+function csvCell(value) {
+    let text = String(value ?? '');
+    if (/^[\s]*[=+\-@]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+}
+
+function downloadSellerCsv(filename, headers, rows) {
+    const csv = [headers, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n');
+    const blob = new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+window.exportSellerCentralCsv = function(kind) {
+    const role = String(window.adminRoleLower || '').toLowerCase();
+    const admin = role === 'ceo' || role === 'gerente';
+    if (kind === 'ledger' && !admin && sellerCentralState.self) {
+        const rows = sellerCentralState.self.ledger.map(entry => [
+            sellerCentralDate(entry.createdAt), entry.description || entry.type,
+            sellerCentralMoney(entry.creditCents), sellerCentralMoney(entry.debitCents),
+            entry.reference || '',
+        ]);
+        return downloadSellerCsv('extrato-central-vendedores.csv',
+            ['Data', 'Descrição', 'Crédito', 'Débito', 'Referência'], rows);
+    }
+    if (kind === 'orders' && !admin && sellerCentralState.self) {
+        const rows = sellerCentralState.self.orders.map(order => [
+            sellerCentralDate(order.createdAt), order.customerName, order.customerEmail,
+            order.eventName, order.quantity, sellerCentralMoney(order.amountCents),
+            sellerCentralLabel(order.paymentStatus),
+        ]);
+        return downloadSellerCsv('minhas-vendas.csv',
+            ['Data', 'Cliente', 'E-mail', 'Evento', 'Vagas', 'Valor', 'Pagamento'], rows);
+    }
+    if (!admin || !sellerCentralState.admin) return;
+    if (kind === 'admin-ledger') {
+        const names = new Map(sellerCentralState.admin.sellers.map(seller => [seller.uid, seller.name]));
+        const rows = sellerCentralState.admin.ledger.map(entry => [
+            sellerCentralDate(entry.createdAt), names.get(entry.sellerUid) || entry.sellerUid,
+            entry.description || entry.type, sellerCentralMoney(entry.creditCents),
+            sellerCentralMoney(entry.debitCents), entry.reference || '', entry.actorUid || '',
+            sellerCentralMoney(entry.balanceAfterCents),
+        ]);
+        return downloadSellerCsv('extrato-financeiro-vendedores.csv',
+            ['Data', 'Vendedor', 'Movimentação', 'Crédito', 'Débito', 'Referência', 'Responsável', 'Saldo após'], rows);
+    }
+    const filtered = getFilteredSellerAdminOrders();
+    const names = new Map(sellerCentralState.admin.sellers.map(seller => [seller.uid, seller.name]));
+    const rows = filtered.map(order => [
+        sellerCentralDate(order.createdAt), names.get(order.sellerUid) || order.sellerUid,
+        order.customerName, order.customerEmail, order.eventName, order.quantity,
+        sellerCentralMoney(order.amountCents), sellerCentralLabel(order.paymentStatus),
+        sellerCentralMoney(sellerCentralState.admin.commissions.find(item => item.orderId === order.id)?.amountCents),
+    ]);
+    downloadSellerCsv('relatorio-vendas-vendedores.csv',
+        ['Data', 'Vendedor', 'Cliente', 'E-mail', 'Evento', 'Vagas', 'Valor', 'Pagamento', 'Comissão'], rows);
+};
+
+function getFilteredSellerAdminOrders() {
+    const data = sellerCentralState.admin;
+    if (!data) return [];
+    const sellerId = document.getElementById('sellerAdminSellerFilter')?.value || '';
+    const eventId = document.getElementById('sellerAdminEventFilter')?.value || '';
+    const status = document.getElementById('sellerAdminStatusFilter')?.value || 'all';
+    const commissionStatus = document.getElementById('sellerAdminCommissionFilter')?.value || 'all';
+    const from = document.getElementById('sellerAdminFromDate')?.value || '';
+    const to = document.getElementById('sellerAdminToDate')?.value || '';
+    return data.orders.filter(order => {
+        const date = sellerCentralDateKey(order.createdAt);
+        const commission = data.commissions.find(item => item.orderId === order.id);
+        return (!sellerId || order.sellerUid === sellerId)
+            && (!eventId || order.eventId === eventId)
+            && (status === 'all'
+                || (status === 'pending' ? ['pending', 'creating'].includes(order.paymentStatus)
+                    : status === 'refunded' ? ['refunded', 'charged_back'].includes(order.paymentStatus)
+                        : order.paymentStatus === status))
+            && (commissionStatus === 'all' || (commission?.status || 'none') === commissionStatus)
+            && (!from || date >= from)
+            && (!to || date <= to);
+    });
+}
+
+function renderSellerSelfPanel() {
+    const data = sellerCentralState.self;
+    if (!data) return;
+    const profile = data.profile || {};
+    const wallet = data.wallet || {};
+    const orders = data.orders || [];
+    const paid = orders.filter(order => order.paymentStatus === 'paid');
+    const pending = orders.filter(order => ['pending', 'creating'].includes(order.paymentStatus));
+    const commissions = data.commissions || [];
+    const commissionTotal = commissions.reduce((sum, item) => sum + (Number(item.amountCents) || 0), 0);
+    const sellerIsActive = profile.active === true;
+    const accessNotice = document.getElementById('sellerAccessNotice');
+    accessNotice?.classList.toggle('hidden', sellerIsActive);
+    if (accessNotice && !sellerIsActive) {
+        accessNotice.textContent = 'Seu acesso ainda não está ativo. Peça a um CEO ou Gerente para ativar seu cadastro na Central de Vendedores.';
+    }
+    document.getElementById('sellerOrderForm')?.classList.toggle('hidden', !sellerIsActive);
+    document.getElementById('sellerWalletPending').textContent = sellerCentralMoney(wallet.pendingCents);
+    document.getElementById('sellerWalletAvailable').textContent = sellerCentralMoney(wallet.availableCents);
+    document.getElementById('sellerWalletProcessing').textContent = sellerCentralMoney(wallet.processingCents);
+    document.getElementById('sellerWalletPaid').textContent = sellerCentralMoney(wallet.paidCents);
+    document.getElementById('sellerCommissionTotal').textContent = sellerCentralMoney(commissionTotal);
+    document.getElementById('sellerWalletDebt').textContent = sellerCentralMoney(wallet.refundDebtCents);
+    document.getElementById('sellerSalesCount').textContent = String(orders.length);
+    document.getElementById('sellerPaidSalesCount').textContent = String(paid.length);
+    document.getElementById('sellerPendingSalesCount').textContent = String(pending.length);
+    document.getElementById('sellerSalesVolume').textContent =
+        sellerCentralMoney(orders.reduce((sum, order) => sum + (Number(order.amountCents) || 0), 0));
+    const pixKey = document.getElementById('sellerPixKey');
+    if (pixKey && !pixKey.value) pixKey.value = profile.pixKey || '';
+
+    const commissionByOrder = new Map(commissions.map(commission => [commission.orderId, commission]));
+    const filter = document.getElementById('sellerSalesStatusFilter')?.value || 'all';
+    const eventFilter = document.getElementById('sellerSalesEventFilter');
+    const selectedEvent = eventFilter?.value || '';
+    const orderEvents = [...new Map(orders.map(order => [order.eventId, { id: order.eventId, name: order.eventName }])).values()]
+        .filter(event => event.id);
+    if (eventFilter) {
+        eventFilter.innerHTML = '<option value="">Todos os eventos</option>' + orderEvents.map(event =>
+            `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name)}</option>`
+        ).join('');
+        if (orderEvents.some(event => event.id === selectedEvent)) eventFilter.value = selectedEvent;
+    }
+    const from = document.getElementById('sellerSalesFromDate')?.value || '';
+    const to = document.getElementById('sellerSalesToDate')?.value || '';
+    const visibleOrders = orders.filter(order => filter === 'all'
+        || (filter === 'pending' ? ['pending', 'creating'].includes(order.paymentStatus)
+            : filter === 'refunded' ? ['refunded', 'charged_back'].includes(order.paymentStatus)
+                : order.paymentStatus === filter))
+        .filter(order => {
+            const date = sellerCentralDateKey(order.createdAt);
+            return (!selectedEvent || order.eventId === selectedEvent)
+                && (!from || date >= from) && (!to || date <= to);
+        });
+    const ordersBody = document.getElementById('sellerOrdersTableBody');
+    if (ordersBody) {
+        ordersBody.innerHTML = visibleOrders.length ? visibleOrders.map(order => {
+            const commission = commissionByOrder.get(order.id);
+            const pixAction = ['pending', 'creating'].includes(order.paymentStatus) && order.qrCode
+                ? `<button type="button" class="mt-1 rounded bg-emerald-100 px-2 py-1 text-emerald-800" onclick="openSellerOrderPix('${sellerCentralEscape(order.id)}')">Ver Pix</button>`
+                : '';
+            return `<tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
+                <td class="py-2 px-2">${sellerCentralEscape(order.eventName)}${order.date ? `<div class="text-gray-400">${sellerCentralEscape(order.date)} · ${sellerCentralEscape(order.hour || '')}</div>` : ''}<div class="text-gray-400">${order.fulfillment === 'manual' ? `Inscrição manual · ${sellerCentralEscape(sellerCentralLabel(order.enrollmentStatus || 'pending'))}` : 'Reserva automática'}</div></td>
+                <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}${pixAction}</td>
+                <td class="py-2 px-2">${commission ? `${sellerCentralMoney(commission.amountCents)} · ${sellerCentralEscape(sellerCentralLabel(commission.status))}` : '—'}</td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="6" class="py-5 text-center text-gray-400">Nenhuma venda encontrada.</td></tr>';
+    }
+
+    const ledgerBody = document.getElementById('sellerLedgerTableBody');
+    if (ledgerBody) {
+        let runningBalance = 0;
+        const balances = new Map();
+        [...(data.ledger || [])].sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
+            .forEach(entry => {
+                runningBalance += (Number(entry.creditCents) || 0) - (Number(entry.debitCents) || 0);
+                balances.set(entry.id, runningBalance);
+            });
+        const ledger = data.ledger || [];
+        ledgerBody.innerHTML = ledger.length ? ledger.map(entry => `
+            <tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(entry.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(entry.description || entry.type)}</td>
+                <td class="py-2 px-2 text-emerald-700">${entry.creditCents ? sellerCentralMoney(entry.creditCents) : '—'}</td>
+                <td class="py-2 px-2 text-rose-700">${entry.debitCents ? sellerCentralMoney(entry.debitCents) : '—'}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(entry.reference || '')}<div class="text-gray-400">Saldo: ${sellerCentralMoney(entry.balanceAfterCents ?? balances.get(entry.id))}</div></td>
+            </tr>`).join('') : '<tr><td colspan="5" class="py-5 text-center text-gray-400">O extrato aparecerá quando houver movimentações.</td></tr>';
+    }
+    const withdrawalsBody = document.getElementById('sellerWithdrawalsTableBody');
+    if (withdrawalsBody) {
+        const withdrawals = data.withdrawals || [];
+        withdrawalsBody.innerHTML = withdrawals.length ? withdrawals.map(withdrawal => `
+            <tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(withdrawal.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(withdrawal.amountCents)}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(withdrawal.status))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(withdrawal.transactionId || withdrawal.resolutionNote || '—')}</td>
+            </tr>`).join('') : '<tr><td colspan="4" class="py-5 text-center text-gray-400">Nenhuma solicitação de saque.</td></tr>';
+    }
+}
+
+function renderSellerAdminPanel() {
+    const data = sellerCentralState.admin;
+    if (!data) return;
+    const sellers = data.sellers || [];
+    const orders = data.orders || [];
+    const commissions = data.commissions || [];
+    const withdrawals = data.withdrawals || [];
+    const sellerNames = new Map(sellers.map(seller => [seller.uid, seller.name || seller.email || seller.uid]));
+    const paid = orders.filter(order => order.paymentStatus === 'paid');
+    const pending = orders.filter(order => ['pending', 'creating'].includes(order.paymentStatus));
+    const pendingManualEnrollments = orders.filter(order =>
+        order.fulfillment === 'manual' && order.paymentStatus === 'paid' && order.enrollmentStatus !== 'completed').length;
+    const pendingCommission = commissions.filter(item => item.status === 'pending')
+        .reduce((sum, item) => sum + (Number(item.amountCents) || 0), 0);
+    const availableCommission = sellers.reduce((sum, seller) =>
+        sum + (Number(seller.wallet?.availableCents) || 0), 0);
+    const unpaidWithdrawalCount = withdrawals.filter(item => ['requested', 'in_review', 'approved'].includes(item.status)).length;
+    const paidWithdrawals = withdrawals.filter(item => item.status === 'paid')
+        .reduce((sum, item) => sum + (Number(item.amountCents) || 0), 0);
+    const totalRefundDebt = sellers.reduce((sum, seller) =>
+        sum + (Number(seller.wallet?.refundDebtCents) || 0), 0);
+    document.getElementById('sellerAdminPaidCount').textContent = String(paid.length);
+    document.getElementById('sellerAdminPendingCount').textContent = String(pending.length);
+    document.getElementById('sellerAdminPendingCommission').textContent = sellerCentralMoney(pendingCommission);
+    document.getElementById('sellerAdminRevenue').textContent =
+        sellerCentralMoney(paid.reduce((sum, order) => sum + (Number(order.amountCents) || 0), 0));
+    document.getElementById('sellerAdminAvailableCommission').textContent = sellerCentralMoney(availableCommission);
+    document.getElementById('sellerAdminWithdrawalCount').textContent = String(unpaidWithdrawalCount);
+    document.getElementById('sellerAdminPaidWithdrawals').textContent = sellerCentralMoney(paidWithdrawals);
+    document.getElementById('sellerAdminManualEnrollmentCount').textContent = String(pendingManualEnrollments);
+    document.getElementById('sellerAdminRefundDebt').textContent = sellerCentralMoney(totalRefundDebt);
+    const userSelect = document.getElementById('sellerAdminSellerFilter');
+    const selectedSeller = userSelect?.value || '';
+    if (userSelect) {
+        userSelect.innerHTML = '<option value="">Todos os vendedores</option>' + sellers.map(seller =>
+            `<option value="${sellerCentralEscape(seller.uid)}">${sellerCentralEscape(seller.name)} (${sellerCentralEscape(seller.email)})</option>`
+        ).join('');
+        if (sellers.some(seller => seller.uid === selectedSeller)) userSelect.value = selectedSeller;
+    }
+    const eventSelect = document.getElementById('sellerAdminEventFilter');
+    const selectedEvent = eventSelect?.value || '';
+    const events = [...new Map(orders.map(order => [order.eventId, { id: order.eventId, name: order.eventName }])).values()]
+        .filter(event => event.id);
+    if (eventSelect) {
+        eventSelect.innerHTML = '<option value="">Todos os eventos</option>' + events.map(event =>
+            `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name)}</option>`
+        ).join('');
+        if (events.some(event => event.id === selectedEvent)) eventSelect.value = selectedEvent;
+    }
+    const sellerPerformance = new Map();
+    for (const order of paid) {
+        const current = sellerPerformance.get(order.sellerUid) || { count: 0, revenue: 0 };
+        current.count += 1;
+        current.revenue += Number(order.amountCents) || 0;
+        sellerPerformance.set(order.sellerUid, current);
+    }
+    const commissionPerformance = new Map();
+    for (const commission of commissions) {
+        const current = commissionPerformance.get(commission.sellerUid) || { pending: 0 };
+        if (commission.status === 'pending') current.pending += Number(commission.amountCents) || 0;
+        commissionPerformance.set(commission.sellerUid, current);
+    }
+    const usersBody = document.getElementById('sellerAdminUsersTableBody');
+    if (usersBody) {
+        usersBody.innerHTML = sellers.length ? sellers.map(seller => `
+            <tr class="border-b border-gray-100" data-seller-row="${sellerCentralEscape(seller.uid)}">
+                <td class="py-2 px-2">${sellerCentralEscape(seller.name)}<div class="text-gray-400">${sellerCentralEscape(seller.email)}</div></td>
+                <td class="py-2 px-2"><input data-active type="checkbox" ${seller.profile?.active === true ? 'checked' : ''} aria-label="Vendedor ativo"></td>
+                <td class="py-2 px-2"><input data-rate type="number" min="0" max="100" step="0.1" value="${Number(seller.profile?.commissionRate ?? 25)}" class="w-20 rounded border border-gray-300 px-2 py-1" aria-label="Percentual de comissão"></td>
+                <td class="py-2 px-2">${sellerPerformance.get(seller.uid)?.count || 0}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(sellerPerformance.get(seller.uid)?.revenue || 0)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(commissionPerformance.get(seller.uid)?.pending || 0)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(seller.wallet?.availableCents)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(seller.wallet?.processingCents)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(seller.wallet?.paidCents)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(seller.wallet?.refundDebtCents)}</td>
+                <td class="py-2 px-2"><button type="button" onclick="saveSellerCentralProfile(this)" class="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white">Salvar</button></td>
+            </tr>`).join('') : '<tr><td colspan="11" class="py-5 text-center text-gray-400">Nenhum usuário com cargo Vendedor.</td></tr>';
+    }
+    const filteredOrders = getFilteredSellerAdminOrders();
+    const ordersBody = document.getElementById('sellerAdminOrdersTableBody');
+    if (ordersBody) {
+        ordersBody.innerHTML = filteredOrders.length ? filteredOrders.map(order => {
+            const commission = commissions.find(item => item.orderId === order.id);
+            const commissionStatus = commission?.status || 'none';
+            const releaseButton = commissionStatus === 'pending'
+                ? `<button type="button" onclick="releaseSellerCommission('${sellerCentralEscape(commission.id)}')" class="rounded bg-emerald-100 px-2 py-1 text-emerald-800">Liberar</button>`
+                : '';
+            const enrollmentStatus = order.fulfillment === 'manual'
+                ? (order.enrollmentStatus === 'completed'
+                    ? 'Concluída'
+                    : order.paymentStatus === 'paid'
+                        ? `<button type="button" onclick="completeSellerManualEnrollment('${sellerCentralEscape(order.id)}')" class="rounded bg-orange-100 px-2 py-1 text-orange-800">Concluir inscrição</button>`
+                        : 'Aguardando pagamento')
+                : 'Reserva automática';
+            return `<tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(order.sellerUid) || order.sellerUid)}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
+                <td class="py-2 px-2">${sellerCentralEscape(order.eventName)}${order.date ? `<div class="text-gray-400">${sellerCentralEscape(order.date)} · ${sellerCentralEscape(order.hour || '')}</div>` : ''}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
+                <td class="py-2 px-2">${commission ? sellerCentralMoney(commission.amountCents) : '—'}${commission ? `<div class="text-gray-400">${Number(commission.rate)}%</div>` : ''}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(commissionStatus))}</td>
+                <td class="py-2 px-2">${enrollmentStatus}</td>
+                <td class="py-2 px-2">${releaseButton}</td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="10" class="py-5 text-center text-gray-400">Nenhuma venda corresponde aos filtros.</td></tr>';
+    }
+    const withdrawalsBody = document.getElementById('sellerAdminWithdrawalsTableBody');
+    if (withdrawalsBody) {
+        const withdrawalFilter = document.getElementById('sellerAdminWithdrawalFilter')?.value || 'all';
+        const visibleWithdrawals = withdrawals.filter(item => withdrawalFilter === 'all' || item.status === withdrawalFilter);
+        withdrawalsBody.innerHTML = visibleWithdrawals.length ? [...visibleWithdrawals].map(withdrawal => `
+            <tr class="border-b border-gray-100" data-withdrawal-row="${sellerCentralEscape(withdrawal.id)}">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(withdrawal.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(withdrawal.sellerUid) || withdrawal.sellerUid)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(withdrawal.amountCents)}</td>
+                <td class="py-2 px-2 break-all">${sellerCentralEscape(withdrawal.pixKey)}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(withdrawal.status))}${withdrawal.transactionId ? `<div class="text-gray-400">${sellerCentralEscape(withdrawal.transactionId)}</div>` : ''}</td>
+                <td class="py-2 px-2"><div class="flex min-w-[230px] gap-1">
+                    <select data-status class="min-w-24 rounded border border-gray-300 px-1 py-1" aria-label="Novo status do saque">
+                        ${['in_review','approved','paid','rejected','cancelled'].map(status => `<option value="${status}" ${withdrawal.status === status ? 'selected' : ''}>${sellerCentralEscape(sellerCentralLabel(status))}</option>`).join('')}
+                    </select>
+                    <input data-transaction type="text" maxlength="160" placeholder="ID da transferência" class="w-28 rounded border border-gray-300 px-1 py-1" aria-label="Identificador da transferência">
+                    <button type="button" onclick="saveSellerWithdrawal(this)" class="rounded bg-gray-800 px-2 py-1 text-white">Salvar</button>
+                </div></td>
+            </tr>`).join('') : '<tr><td colspan="6" class="py-5 text-center text-gray-400">Nenhum saque corresponde ao filtro.</td></tr>';
+    }
+    const reportBody = document.getElementById('sellerAdminEventReportBody');
+    if (reportBody) {
+        const byEvent = new Map();
+        for (const order of orders.filter(item => item.paymentStatus === 'paid')) {
+            const group = byEvent.get(order.eventId) || {
+                name: order.eventName, sellers: new Set(), count: 0, revenue: 0, commissions: 0,
+            };
+            group.sellers.add(order.sellerUid);
+            group.count += 1;
+            group.revenue += Number(order.amountCents) || 0;
+            group.commissions += Number(commissions.find(item => item.orderId === order.id)?.amountCents) || 0;
+            byEvent.set(order.eventId, group);
+        }
+        const rows = [...byEvent.values()];
+        reportBody.innerHTML = rows.length ? rows.map(group => `
+            <tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(group.name)}</td>
+                <td class="py-2 px-2">${group.sellers.size}</td>
+                <td class="py-2 px-2">${group.count}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(group.revenue)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(group.commissions)}</td>
+                <td class="py-2 px-2">${sellerCentralMoney(group.revenue - group.commissions)}</td>
+            </tr>`).join('') : '<tr><td colspan="6" class="py-5 text-center text-gray-400">Ainda não há vendas pagas por evento.</td></tr>';
+    }
+    const ledgerBody = document.getElementById('sellerAdminLedgerTableBody');
+    if (ledgerBody) {
+        const ledger = data.ledger || [];
+        ledgerBody.innerHTML = ledger.length ? ledger.map(entry => `
+            <tr class="border-b border-gray-100">
+                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(entry.createdAt))}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(entry.sellerUid) || entry.sellerUid)}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(entry.description || entry.type)}</td>
+                <td class="py-2 px-2 text-emerald-700">${entry.creditCents ? sellerCentralMoney(entry.creditCents) : '—'}</td>
+                <td class="py-2 px-2 text-rose-700">${entry.debitCents ? sellerCentralMoney(entry.debitCents) : '—'}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(entry.reference || '')}</td>
+                <td class="py-2 px-2">${sellerCentralEscape(entry.actorUid || '')}</td>
+            </tr>`).join('') : '<tr><td colspan="7" class="py-5 text-center text-gray-400">Nenhuma movimentação registrada.</td></tr>';
+    }
+}
+
+window.renderSellerCentral = function() {
+    if (sellerCentralState.mode === 'seller') renderSellerSelfPanel();
+    if (sellerCentralState.mode === 'admin') renderSellerAdminPanel();
+};
+
+window.openSellerOrderPix = function(reference) {
+    const order = sellerCentralState.self?.orders?.find(item => item.id === reference);
+    if (!order?.qrCode) return sellerCentralNotice('O código Pix desta venda não está mais disponível.', 'error');
+    renderSellerPix({
+        reference: order.id, eventName: order.eventName, quantity: order.quantity, amountCents: order.amountCents,
+        qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: order.pixExpiresAt,
+        paymentStatus: order.paymentStatus,
+    });
+};
+
+window.saveSellerCentralProfile = async function(button) {
+    const row = button?.closest('[data-seller-row]');
+    if (!row) return;
+    button.disabled = true;
+    try {
+        await sellerCentralRequest('admin-configure-seller', {
+            sellerUid: row.dataset.sellerRow,
+            active: row.querySelector('[data-active]')?.checked === true,
+            commissionRate: Number(row.querySelector('[data-rate]')?.value),
+        });
+        sellerCentralNotice('Configuração do vendedor salva e registrada no histórico.', 'success');
+        await loadSellerCentral();
+    } catch (error) {
+        sellerCentralNotice(error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+};
+
+window.releaseSellerCommission = async function(commissionId) {
+    if (!confirm('Liberar esta comissão para saque?')) return;
+    try {
+        await sellerCentralRequest('admin-release-commission', { commissionId });
+        sellerCentralNotice('Comissão liberada para saque.', 'success');
+        await loadSellerCentral();
+    } catch (error) {
+        sellerCentralNotice(error.message, 'error');
+    }
+};
+
+window.completeSellerManualEnrollment = async function(orderId) {
+    if (!confirm('A inscrição manual deste cliente já foi concluída?')) return;
+    try {
+        await sellerCentralRequest('admin-complete-manual-enrollment', { orderId });
+        sellerCentralNotice('Inscrição manual marcada como concluída.', 'success');
+        await loadSellerCentral();
+    } catch (error) {
+        sellerCentralNotice(error.message, 'error');
+    }
+};
+
+window.saveSellerWithdrawal = async function(button) {
+    const row = button?.closest('[data-withdrawal-row]');
+    if (!row) return;
+    const status = row.querySelector('[data-status]')?.value || '';
+    const transactionId = row.querySelector('[data-transaction]')?.value?.trim() || '';
+    if (status === 'paid' && !transactionId) {
+        sellerCentralNotice('Informe o identificador da transferência Pix para registrar o pagamento.', 'error');
+        return;
+    }
+    if (!confirm(`Alterar o saque para “${sellerCentralLabel(status)}”?`)) return;
+    button.disabled = true;
+    try {
+        await sellerCentralRequest('admin-update-withdrawal', {
+            withdrawalId: row.dataset.withdrawalRow,
+            status,
+            transactionId,
+        });
+        sellerCentralNotice('Status do saque atualizado.', 'success');
+        await loadSellerCentral();
+    } catch (error) {
+        sellerCentralNotice(error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+};
+
+async function bindSellerCentralForms() {
+    const orderForm = document.getElementById('sellerOrderForm');
+    if (orderForm && !orderForm.dataset.bound) {
+        orderForm.dataset.bound = 'true';
+        orderForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const button = document.getElementById('sellerCreateOrderButton');
+            const fulfillment = document.getElementById('sellerFulfillmentSelect').value;
+            const quantity = Math.max(1, Math.floor(Number(document.getElementById('sellerQuantity').value) || 1));
+            const customerName = document.getElementById('sellerCustomerName').value.trim();
+            const teamNames = document.getElementById('sellerTeamNames').value.split(/\r?\n/)
+                .map(name => name.trim()).filter(Boolean);
+            if (fulfillment === 'booking' && quantity === 1 && teamNames.length === 0 && customerName) {
+                teamNames.push(customerName);
+            }
+            button.disabled = true;
+            button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Gerando Pix...';
+            try {
+                const orderPayload = {
+                    eventId: document.getElementById('sellerEventSelect').value,
+                    category: document.getElementById('sellerCategorySelect')?.value || '',
+                    fulfillment,
+                    customerName,
+                    customerEmail: document.getElementById('sellerCustomerEmail').value.trim(),
+                    customerPhone: document.getElementById('sellerCustomerPhone').value.trim(),
+                    quantity,
+                    teamNames,
+                    date: document.getElementById('sellerBookingDate').value,
+                    hour: document.getElementById('sellerBookingHour').value,
+                };
+                const signature = JSON.stringify(orderPayload);
+                if (!window._sellerOrderIntent || window._sellerOrderIntent.signature !== signature) {
+                    window._sellerOrderIntent = {
+                        signature,
+                        requestId: window.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 15)}`,
+                    };
+                }
+                const result = await sellerCentralRequest('create-order', {
+                    ...orderPayload,
+                    requestId: window._sellerOrderIntent.requestId,
+                });
+                window._sellerOrderIntent = null;
+                if (result.paymentStatus === 'paid') {
+                    document.getElementById('sellerPixPanel')?.classList.add('hidden');
+                    sellerCentralNotice('Esta ordem já está paga. Nenhuma nova cobrança foi criada.', 'success');
+                } else {
+                    renderSellerPix(result);
+                    sellerCentralNotice('Venda criada. Envie o QR Code ou o código Pix ao cliente; a comissão só será lançada após confirmação do Mercado Pago.', 'success');
+                }
+                await loadSellerCentral();
+            } catch (error) {
+                sellerCentralNotice(error.message, 'error');
+            } finally {
+                button.disabled = false;
+                button.textContent = 'Gerar Pix e abrir pedido';
+            }
+        });
+    }
+    const withdrawalForm = document.getElementById('sellerWithdrawalForm');
+    if (withdrawalForm && !withdrawalForm.dataset.bound) {
+        withdrawalForm.dataset.bound = 'true';
+        withdrawalForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const button = withdrawalForm.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+                const amount = Number(document.getElementById('sellerWithdrawalAmount').value);
+                const result = await sellerCentralRequest('request-withdrawal', {
+                    amount,
+                    pixKey: document.getElementById('sellerPixKey').value.trim(),
+                });
+                document.getElementById('sellerWithdrawalAmount').value = '';
+                sellerCentralNotice('Solicitação registrada. O valor está reservado enquanto a organização analisa o saque.', 'success');
+                await loadSellerCentral();
+            } catch (error) {
+                sellerCentralNotice(error.message, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        });
+    }
+    const eventSelect = document.getElementById('sellerEventSelect');
+    if (eventSelect && !eventSelect.dataset.bound) {
+        eventSelect.dataset.bound = 'true';
+        eventSelect.addEventListener('change', updateSellerOrderSummary);
+        eventSelect.addEventListener('change', updateSellerCategoryOptions);
+        document.getElementById('sellerQuantity')?.addEventListener('input', updateSellerOrderSummary);
+        document.getElementById('sellerFulfillmentSelect')?.addEventListener('change', toggleSellerBookingFields);
+        toggleSellerBookingFields();
+        populateSellerBookingHours();
+        const date = document.getElementById('sellerBookingDate');
+        if (date && !date.min) {
+            const now = new Date();
+            date.min = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        }
+    }
+};
+
+async function loadSellerCentral() {
+    const role = String(window.adminRoleLower || '').toLowerCase();
+    const selfPanel = document.getElementById('sellerSelfPanel');
+    const adminPanel = document.getElementById('sellerAdminPanel');
+    if (role === 'vendedor') {
+        sellerCentralState.mode = 'seller';
+        selfPanel?.classList.remove('hidden');
+        adminPanel?.classList.add('hidden');
+        await bindSellerCentralForms();
+        void loadSellerEvents();
+        try {
+            sellerCentralState.self = await sellerCentralRequest('seller-dashboard');
+        } catch (error) {
+            const accessNotice = document.getElementById('sellerAccessNotice');
+            if (accessNotice) {
+                accessNotice.textContent = error.message || 'Não foi possível verificar o acesso de vendedor.';
+                accessNotice.classList.remove('hidden');
+            }
+            throw error;
+        }
+    } else if (['ceo', 'gerente'].includes(role)) {
+        sellerCentralState.mode = 'admin';
+        selfPanel?.classList.add('hidden');
+        adminPanel?.classList.remove('hidden');
+        sellerCentralState.admin = await sellerCentralRequest('admin-dashboard');
+    } else {
+        throw new Error('Seu cargo não tem acesso à Central de Vendedores.');
+    }
+    window.renderSellerCentral();
+}
+
+window.refreshSellerCentral = async function() {
+    try {
+        await loadSellerCentral();
+        sellerCentralNotice('Dados atualizados.', 'success');
+    } catch (error) {
+        sellerCentralNotice(error.message, 'error');
+    }
+};
+
 // ========== ADMIN PAGE LAZY LOADING ==========
 // Cada menu carrega seus próprios dados sob demanda e reutiliza a leitura por 60s.
 window._adminPages = { initialized: new Set(), pending: new Map(), loadedAt: new Map() };
@@ -15517,6 +16296,9 @@ window.loadPageData = async function(page, requestedSectionId) {
                     break;
                 case 'sectionAffiliatePayouts':
                     await loadAffiliatePayouts();
+                    break;
+                case 'sectionSellerCentral':
+                    await loadSellerCentral();
                     break;
                 case 'sectionPasseBooyah':
                     await loadPasseBooyahControls();

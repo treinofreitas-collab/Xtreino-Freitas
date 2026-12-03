@@ -13,9 +13,18 @@ service cloud.firestore {
       return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','Admin','ADMIN'];
     }
 
-    // VENDEDOR
-    function isVendedor() {
-      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['vendedor','Vendedor','VENDEDOR','operador','Operador','OPERADOR'];
+    // OPERADOR mantém os acessos operacionais já existentes, separados do Vendedor.
+    function isOperador() {
+      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['operador','Operador','OPERADOR'];
+    }
+
+    function isSellerCentralUser() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['vendedor','Vendedor','VENDEDOR'];
+    }
+
+    function isSellerCentralAdmin() {
+      return isAdmin() || isGerente();
     }
 
     // AFILIADO
@@ -113,7 +122,7 @@ service cloud.firestore {
 
     // Quem pode ler tudo no painel
     function canReadAll() {
-      return isAdmin() || isGerente() || isVendedor() || isDesign() || isSocio() || isStaff();
+      return isAdmin() || isGerente() || isOperador() || isDesign() || isSocio() || isStaff();
     }
 
     // Quem pode escrever conteúdo (highlights, news, products, events)
@@ -139,7 +148,7 @@ service cloud.firestore {
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens']) &&
                         request.resource.data.tokens < resource.data.tokens &&
                         request.resource.data.tokens >= 0) ||
-                       isAdmin() || canManagerUpdateUser(userId) || isVendedor();
+                       isAdmin() || canManagerUpdateUser(userId) || isOperador();
       allow delete: if isAdmin() || isGerente();
     }
 
@@ -297,7 +306,7 @@ service cloud.firestore {
 
     // couponUsage
     match /couponUsage/{usageId} {
-      allow read: if isAdmin() || isGerente() || isSocio() || isAfiliado() || isVendedor();
+      allow read: if isAdmin() || isGerente() || isSocio() || isAfiliado() || isOperador();
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin() || isGerente();
     }
@@ -305,14 +314,14 @@ service cloud.firestore {
     // affiliates: cadastro de afiliados
     match /affiliates/{affiliateId} {
       allow read: if canReadAll() || isAfiliado();
-      allow create, update: if isAdmin() || isGerente() || isVendedor();
+      allow create, update: if isAdmin() || isGerente() || isOperador();
       allow delete: if isAdmin() || isGerente();
     }
 
     // affiliate_sales
     match /affiliate_sales/{saleId} {
       allow read: if isSignedIn() && (
-        isAdmin() || isGerente() || isStaff() || isVendedor() ||
+        isAdmin() || isGerente() || isStaff() || isOperador() ||
         (
           isAfiliado() && (
             resource.data.affiliateId == request.auth.uid ||
@@ -323,14 +332,14 @@ service cloud.firestore {
       );
       // Criações de comissão são feitas pelo servidor após validar o pagamento.
       allow create: if false;
-      allow update: if isAdmin() || isGerente() || isStaff() || isVendedor();
+      allow update: if isAdmin() || isGerente() || isStaff() || isOperador();
       allow delete: if isAdmin() || isGerente();
     }
 
     // affiliate_commissions
     match /affiliate_commissions/{commissionId} {
       allow read: if isSignedIn() && (
-        isAdmin() || isGerente() || isStaff() || isVendedor() ||
+        isAdmin() || isGerente() || isStaff() || isOperador() ||
         (
           isAfiliado() && (
             resource.data.affiliateId == request.auth.uid ||
@@ -339,8 +348,8 @@ service cloud.firestore {
           )
         )
       );
-      allow create: if isSignedIn() && (isAdmin() || isGerente() || isStaff() || isVendedor());
-      allow update: if isAdmin() || isGerente() || isStaff() || isVendedor();
+      allow create: if isSignedIn() && (isAdmin() || isGerente() || isStaff() || isOperador());
+      allow update: if isAdmin() || isGerente() || isStaff() || isOperador();
       allow delete: if isAdmin() || isGerente();
     }
 
@@ -357,9 +366,52 @@ service cloud.firestore {
       allow create: if isAfiliado() && request.auth.uid == request.resource.data.affiliateId
                     && (request.resource.data.amount is number) && request.resource.data.amount >= 25
                     && request.resource.data.status == 'pending';
-      allow get: if isSignedIn() && (resource.data.affiliateId == request.auth.uid || isAdmin() || isGerente() || isVendedor());
-      allow list: if isSignedIn() && (isAfiliado() || isAdmin() || isGerente() || isVendedor());
+      allow get: if isSignedIn() && (resource.data.affiliateId == request.auth.uid || isAdmin() || isGerente() || isOperador());
+      allow list: if isSignedIn() && (isAfiliado() || isAdmin() || isGerente() || isOperador());
       allow update, delete: if isAdmin() || isGerente();
+    }
+
+    // Central de Vendedores: dados financeiros só podem ser alterados pelo servidor.
+    // Sellers leem somente documentos vinculados ao próprio UID; CEO/Gerente administram.
+    match /seller_profiles/{sellerUid} {
+      allow get: if (isSellerCentralUser() && request.auth.uid == sellerUid) || isSellerCentralAdmin();
+      allow list: if isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_orders/{orderId} {
+      allow get, list: if (isSellerCentralUser() && resource.data.sellerUid == request.auth.uid)
+        || isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_commissions/{commissionId} {
+      allow get, list: if (isSellerCentralUser() && resource.data.sellerUid == request.auth.uid)
+        || isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_wallets/{sellerUid} {
+      allow get: if (isSellerCentralUser() && request.auth.uid == sellerUid) || isSellerCentralAdmin();
+      allow list: if isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_ledger/{entryId} {
+      allow get, list: if (isSellerCentralUser() && resource.data.sellerUid == request.auth.uid)
+        || isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_withdrawals/{withdrawalId} {
+      allow get, list: if (isSellerCentralUser() && resource.data.sellerUid == request.auth.uid)
+        || isSellerCentralAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /seller_audit_logs/{auditId} {
+      allow read: if isSellerCentralAdmin();
+      allow create, update, delete: if false;
     }
 
     // whatsapp_links

@@ -1,0 +1,443 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const firebase = require("./firebase-admin");
+
+let database;
+firebase.getAdmin = () => ({
+  firestore: Object.assign(() => database, {
+    FieldValue: { serverTimestamp: () => new Date("2026-11-30T12:00:00.000Z") },
+  }),
+});
+const {
+  calculateCommissionCents,
+  normalizeRole,
+  safeEventPrice,
+  sellerCentralAction,
+  settleSellerPayment,
+} = require("./seller-central");
+
+function clone(value) {
+  return value === undefined ? undefined : structuredClone(value);
+}
+
+function makeDatabase(seed = {}, { rejectFilteredOrdering = false } = {}) {
+  const records = new Map(Object.entries(clone(seed)));
+
+  function snapshot(path) {
+    const ref = document(path);
+    const exists = records.has(path);
+    const value = clone(records.get(path));
+    return { ref, id: ref.id, exists, data: () => clone(value) };
+  }
+
+  function document(path) {
+    const id = path.split("/").pop();
+    return {
+      path,
+      id,
+      get: async () => snapshot(path),
+      create: async value => {
+        if (records.has(path)) throw new Error(`Document already exists: ${path}`);
+        records.set(path, clone(value));
+      },
+      set: async (value, options = {}) => {
+        records.set(path, options.merge ? { ...(records.get(path) || {}), ...clone(value) } : clone(value));
+      },
+      update: async value => {
+        if (!records.has(path)) throw new Error(`Document missing: ${path}`);
+        records.set(path, { ...records.get(path), ...clone(value) });
+      },
+    };
+  }
+
+  function collection(name, filters = [], ordering = null, maxResults = Infinity) {
+    return {
+      doc: id => document(`${name}/${id || crypto.randomUUID()}`),
+      add: async value => {
+        const ref = document(`${name}/${crypto.randomUUID()}`);
+        await ref.create(value);
+        return ref;
+      },
+      where: (field, operator, value) => {
+        assert.equal(operator, "==");
+        return collection(name, [...filters, [field, value]], ordering, maxResults);
+      },
+      orderBy: (field, direction = "asc") => {
+        if (rejectFilteredOrdering && filters.length) {
+          const error = new Error("Filtered ordering requires an unavailable composite index.");
+          error.code = 9;
+          throw error;
+        }
+        return collection(name, filters, [field, direction], maxResults);
+      },
+      limit: value => collection(name, filters, ordering, value),
+      get: async () => {
+        let docs = [...records.keys()]
+          .filter(path => path.startsWith(`${name}/`))
+          .map(snapshot)
+          .filter(doc => filters.every(([field, value]) => doc.data()?.[field] === value));
+        if (ordering) {
+          const [field, direction] = ordering;
+          docs.sort((a, b) => {
+            const first = a.data()?.[field] ?? "";
+            const second = b.data()?.[field] ?? "";
+            const result = first instanceof Date && second instanceof Date
+              ? first.getTime() - second.getTime()
+              : String(first).localeCompare(String(second));
+            return direction === "desc" ? -result : result;
+          });
+        }
+        docs = docs.slice(0, maxResults);
+        return { docs, empty: docs.length === 0, size: docs.length };
+      },
+    };
+  }
+
+  function applyWrite(write) {
+    const current = records.get(write.ref.path);
+    if (write.type === "create" && current) throw new Error(`Document already exists: ${write.ref.path}`);
+    if (write.type === "update" && !current) throw new Error(`Document missing: ${write.ref.path}`);
+    records.set(write.ref.path, write.merge ? { ...(current || {}), ...clone(write.data) } : clone(write.data));
+  }
+
+  return {
+    collection,
+    read: path => clone(records.get(path)),
+    paths: () => [...records.keys()],
+    runTransaction: async callback => {
+      const writes = [];
+      const transaction = {
+        get: async ref => snapshot(ref.path),
+        set: (ref, data, options = {}) => writes.push({ type: "set", ref, data, merge: options.merge }),
+        create: (ref, data) => writes.push({ type: "create", ref, data }),
+        update: (ref, data) => writes.push({ type: "update", ref, data, merge: true }),
+      };
+      const result = await callback(transaction);
+      writes.forEach(applyWrite);
+      return result;
+    },
+    batch: () => {
+      const writes = [];
+      return {
+        set: (ref, data, options = {}) => writes.push({ type: "set", ref, data, merge: options.merge }),
+        create: (ref, data) => writes.push({ type: "create", ref, data }),
+        commit: async () => writes.forEach(applyWrite),
+      };
+    },
+  };
+}
+
+test("commission calculations use cents and round to the nearest cent", () => {
+  assert.equal(calculateCommissionCents(2000, 25), 500);
+  assert.equal(calculateCommissionCents(101, 25), 25);
+  assert.equal(normalizeRole(" Vendedor "), "vendedor");
+  assert.throws(() => calculateCommissionCents(2000, 101), /percentual inválido/);
+  assert.throws(() => safeEventPrice({ entrada: "GRÁTIS", preco: 20 }), /entrada paga/);
+});
+
+test("seller dashboard avoids composite indexes, sorts sales newest first, and blocks admin actions", async () => {
+  const older = new Date("2026-11-29T12:00:00.000Z");
+  const newer = new Date("2026-12-02T12:00:00.000Z");
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor", email: "a@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "seller_orders/order-old": { sellerUid: "vendor-a", amountCents: 1000, createdAt: older },
+    "seller_orders/order-new": { sellerUid: "vendor-a", amountCents: 1500, createdAt: newer },
+    "seller_orders/order-other": { sellerUid: "vendor-b", amountCents: 9900, createdAt: newer },
+  }, { rejectFilteredOrdering: true });
+  const result = await sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" });
+  assert.deepEqual(result.orders.map(order => order.id), ["order-new", "order-old"]);
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", { action: "admin-dashboard" }),
+    error => error.statusCode === 403,
+  );
+});
+
+test("manual seller order uses server identity and the trusted event price", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor", email: "a@example.com", displayName: "Vendedor A" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-a": {
+      name: "Copa Freitas",
+      status: "Aberto",
+      entrada: "PAGO",
+      preco: 12.5,
+      categories: ["Duplas", "Squad"],
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  let request;
+  let paymentRequests = 0;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async (url, options) => {
+    paymentRequests += 1;
+    request = { url, options, body: JSON.parse(options.body) };
+    return {
+      ok: true,
+      json: async () => ({
+        id: 12345,
+        status: "pending",
+        date_of_expiration: "2026-11-30T12:30:00.000Z",
+        point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
+      }),
+    };
+  };
+  try {
+    const body = {
+      action: "create-order",
+      eventId: "event-a",
+      category: "Duplas",
+      fulfillment: "manual",
+      customerName: "Cliente Teste",
+      customerEmail: "cliente@example.com",
+      customerPhone: "11999990000",
+      quantity: 2,
+      requestId: "request_1234567890",
+      sellerUid: "attacker-controlled-value",
+    };
+    const result = await sellerCentralAction(database, "vendor-a", body);
+    const retry = await sellerCentralAction(database, "vendor-a", body);
+    const order = database.read(`seller_orders/${result.reference}`);
+    assert.equal(order.sellerUid, "vendor-a");
+    assert.equal(order.category, "Duplas");
+    assert.equal(order.amountCents, 2500);
+    assert.equal(order.paymentStatus, "pending");
+    assert.equal(request.body.transaction_amount, 25);
+    assert.equal(request.body.payer.email, "cliente@example.com");
+    assert.equal(request.body.external_reference, result.reference);
+    assert.match(request.options.headers.Authorization, /^Bearer test-access$/);
+    assert.equal(result.qrCode, "pix-code");
+    assert.equal(retry.reference, result.reference);
+    assert.equal(paymentRequests, 1);
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", { ...body, customerName: "Outra pessoa" }),
+      error => error.statusCode === 409,
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("payment webhook settlement is idempotent and refunds create immutable adjustments", async () => {
+  const reference = "seller_abcdefghijklmnopqrstuv_request_123456789";
+  database = makeDatabase({
+    [`seller_orders/${reference}`]: {
+      sellerUid: "vendor-a",
+      eventId: "event-a",
+      eventName: "Copa Freitas",
+      amountCents: 1000,
+      commissionRate: 25,
+      paymentId: "98765",
+      paymentStatus: "pending",
+      refundedCents: 0,
+    },
+  });
+  const payment = {
+    id: "98765",
+    external_reference: reference,
+    status: "approved",
+    transaction_amount: 10,
+    transaction_amount_refunded: 0,
+  };
+  assert.deepEqual(await settleSellerPayment(database, payment), { status: "paid", commissionCents: 250 });
+  assert.deepEqual(await settleSellerPayment(database, payment), { status: "already_paid" });
+  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 250);
+  assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 250);
+  assert.equal(database.read(`seller_ledger/commission_${reference}`).creditCents, 250);
+
+  const partialRefund = await settleSellerPayment(database, {
+    ...payment,
+    transaction_amount_refunded: 4,
+  });
+  assert.equal(partialRefund.status, "adjusted");
+  assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 150);
+  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 150);
+  assert.equal(database.read(`seller_ledger/refund_${reference}_400`).debitCents, 100);
+
+  const fullRefund = await settleSellerPayment(database, {
+    ...payment,
+    status: "refunded",
+    transaction_amount_refunded: 10,
+  });
+  assert.equal(fullRefund.status, "adjusted");
+  assert.equal(database.read(`seller_commissions/${reference}`).status, "reversed");
+  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 0);
+  assert.equal(database.read(`seller_ledger/refund_${reference}_1000`).debitCents, 150);
+  assert.equal(database.read(`seller_orders/${reference}`).paymentStatus, "refunded");
+});
+
+test("signed Mercado Pago webhook settles seller sales only after approval", async () => {
+  const reference = "seller_ghijklmnopqrstuvwx123456_request_123456789";
+  database = makeDatabase({
+    [`seller_orders/${reference}`]: {
+      sellerUid: "vendor-a",
+      eventId: "event-a",
+      eventName: "Copa Freitas",
+      amountCents: 2000,
+      commissionRate: 25,
+      paymentId: "98765",
+      paymentStatus: "pending",
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "seller-webhook-secret";
+  let providerPayment = {
+    id: 98765,
+    external_reference: reference,
+    status: "pending",
+    transaction_amount: 20,
+  };
+  global.fetch = async () => ({ ok: true, json: async () => providerPayment });
+  const signature = () => crypto.createHmac("sha256", "seller-webhook-secret")
+    .update("id:98765;request-id:seller-hook-1;ts:123;").digest("hex");
+  const webhookEvent = {
+    httpMethod: "POST",
+    body: JSON.stringify({ type: "payment", data: { id: 98765 } }),
+    headers: { "x-signature": `ts=123,v1=${signature()}`, "x-request-id": "seller-hook-1" },
+  };
+  try {
+    const { handler } = require("../functions/mp-webhook");
+    assert.equal((await handler({ ...webhookEvent, headers: {} })).statusCode, 401);
+    assert.equal((await handler(webhookEvent)).statusCode, 200);
+    assert.equal(database.read(`seller_orders/${reference}`).paymentStatus, "pending");
+    assert.equal(database.read(`seller_wallets/vendor-a`), undefined);
+    providerPayment = { ...providerPayment, status: "approved" };
+    assert.equal((await handler(webhookEvent)).statusCode, 200);
+    assert.equal(database.read(`seller_orders/${reference}`).paymentStatus, "paid");
+    assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 500);
+    assert.equal((await handler(webhookEvent)).statusCode, 200);
+    assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 500);
+    assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 500);
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("withdrawals reserve available balance and reject requests above it", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    "seller_wallets/vendor-a": {
+      pendingCents: 0, availableCents: 1500, processingCents: 0, paidCents: 0, refundDebtCents: 0,
+    },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "request-withdrawal", amount: 15.01, pixKey: "seller-key",
+    }),
+    error => error.statusCode === 409,
+  );
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "request-withdrawal", amount: 10, pixKey: "seller-key",
+  });
+  assert.equal(result.status, "requested");
+  assert.equal(database.read("seller_wallets/vendor-a").availableCents, 500);
+  assert.equal(database.read("seller_wallets/vendor-a").processingCents, 1000);
+  const withdrawal = database.read(`seller_withdrawals/${result.withdrawalId}`);
+  assert.equal(withdrawal.amountCents, 1000);
+  assert.equal(withdrawal.status, "requested");
+});
+
+test("administrators configure seller access with an audit record and register manual payouts", async () => {
+  database = makeDatabase({
+    "users/manager-a": { role: "Gerente" },
+    "users/vendor-a": { role: "vendedor", email: "a@example.com" },
+    "seller_wallets/vendor-a": {
+      pendingCents: 0, availableCents: 0, processingCents: 1000, paidCents: 0, refundDebtCents: 0,
+    },
+    "seller_withdrawals/withdraw-a": {
+      sellerUid: "vendor-a", amountCents: 1000, status: "requested", pixKey: "seller-key",
+    },
+    "seller_orders/manual-a": {
+      sellerUid: "vendor-a", eventId: "event-a", fulfillment: "manual",
+      paymentStatus: "paid", enrollmentStatus: "pending",
+    },
+  });
+  await sellerCentralAction(database, "manager-a", {
+    action: "admin-configure-seller", sellerUid: "vendor-a", active: true, commissionRate: 18.5,
+  });
+  assert.equal(database.read("seller_profiles/vendor-a").active, true);
+  assert.equal(database.read("seller_profiles/vendor-a").commissionRate, 18.5);
+  assert.ok(database.paths().some(path => path.startsWith("seller_audit_logs/profile_vendor-a_")));
+  await sellerCentralAction(database, "manager-a", {
+    action: "admin-update-withdrawal", withdrawalId: "withdraw-a", status: "approved",
+  });
+  await sellerCentralAction(database, "manager-a", {
+    action: "admin-update-withdrawal",
+    withdrawalId: "withdraw-a",
+    status: "paid",
+    transactionId: "mp-transfer-42",
+  });
+  assert.equal(database.read("seller_withdrawals/withdraw-a").status, "paid");
+  assert.equal(database.read("seller_withdrawals/withdraw-a").transactionId, "mp-transfer-42");
+  assert.equal(database.read("seller_wallets/vendor-a").processingCents, 0);
+  assert.equal(database.read("seller_wallets/vendor-a").paidCents, 1000);
+  assert.equal(database.read("seller_ledger/withdrawal_paid_withdraw-a").debitCents, 1000);
+  const enrollmentResult = await sellerCentralAction(database, "manager-a", {
+    action: "admin-complete-manual-enrollment", orderId: "manual-a",
+  });
+  assert.equal(enrollmentResult.status, "completed");
+  assert.equal(database.read("seller_orders/manual-a").enrollmentStatus, "completed");
+  assert.ok(database.read("seller_audit_logs/manual_enrollment_manual-a"));
+});
+
+test("releasing a commission first repays recorded refund debt", async () => {
+  database = makeDatabase({
+    "users/manager-a": { role: "ceo" },
+    "seller_commissions/commission-a": {
+      sellerUid: "vendor-a", orderId: "order-a", amountCents: 500, status: "pending",
+    },
+    "seller_wallets/vendor-a": {
+      pendingCents: 500, availableCents: 0, processingCents: 0, paidCents: 0, refundDebtCents: 200,
+    },
+  });
+  const result = await sellerCentralAction(database, "manager-a", {
+    action: "admin-release-commission", commissionId: "commission-a",
+  });
+  assert.equal(result.status, "released");
+  assert.equal(database.read("seller_wallets/vendor-a").availableCents, 300);
+  assert.equal(database.read("seller_wallets/vendor-a").refundDebtCents, 0);
+  assert.equal(database.read("seller_commissions/commission-a").releasedCents, 300);
+  assert.equal(database.read("seller_ledger/commission_released_commission-a").balanceAfterCents, 300);
+});
+
+test("seller Firestore rules keep financial collections private and server-write-only", () => {
+  for (const rulesPath of [
+    path.resolve(__dirname, "../../public/config/firestore.rules"),
+    path.resolve(__dirname, "../../artifacts/xtreino/public/config/firestore.rules"),
+  ]) {
+    const rules = fs.readFileSync(rulesPath, "utf8");
+    for (const collection of [
+      "seller_profiles", "seller_orders", "seller_commissions",
+      "seller_wallets", "seller_ledger", "seller_withdrawals", "seller_audit_logs",
+    ]) {
+      const escaped = collection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = rules.match(new RegExp(`match /${escaped}/\\{[^}]+\\} \\{([\\s\\S]*?)\\n    \\}`));
+      assert.ok(match, `Missing Firestore rule for ${collection} in ${rulesPath}`);
+      assert.match(match[1], /allow create, update, delete: if false;/);
+    }
+    assert.match(rules, /isSellerCentralUser\(\) && resource\.data\.sellerUid == request\.auth\.uid/);
+  }
+
+  const adminJs = fs.readFileSync(path.resolve(__dirname, "../../artifacts/xtreino/public/admin.js"), "utf8");
+  const operatorRoleBlock = adminJs.match(/operador: \[([\s\S]*?)\],\s*\/\/ SUPORTE/);
+  assert.ok(operatorRoleBlock);
+  assert.doesNotMatch(operatorRoleBlock[1], /sectionSellerCentral/);
+});

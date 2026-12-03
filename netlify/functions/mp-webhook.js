@@ -1,5 +1,7 @@
 const { creditApprovedTokenOrder, fetchPaymentById } = require("../shared/credit-token-order");
 const { completePurchase } = require("../shared/purchase");
+const { getAdmin } = require("../shared/firebase-admin");
+const { settleSellerPayment } = require("../shared/seller-central");
 const {
   getHeader,
   jsonResponse,
@@ -53,12 +55,58 @@ exports.handler = async (event) => {
     const payment = await fetchPaymentById(paymentId);
     if (
       String(payment.id) !== paymentId
-      || payment.status !== "approved"
       || !payment.external_reference
     ) {
       return jsonResponse(200, { received: true });
     }
 
+    const db = getAdmin().firestore();
+    const sellerOrderRef = db.collection("seller_orders").doc(String(payment.external_reference));
+    const sellerOrder = await sellerOrderRef.get();
+    if (sellerOrder.exists) {
+      const order = sellerOrder.data() || {};
+      const reportedRefundCents = Number(payment.transaction_amount_refunded);
+      const fullRefundByAmount = Number.isFinite(reportedRefundCents)
+        && Number(payment.transaction_amount) > 0
+        && reportedRefundCents >= Number(payment.transaction_amount);
+      const isFullyRefundedApprovedPayment = payment.status === "approved" && fullRefundByAmount;
+      if (order.fulfillment === "booking" && payment.status === "approved" && !isFullyRefundedApprovedPayment) {
+        const purchaseResult = await completePurchase(String(payment.external_reference), { payment });
+        if (!["paid", "already_paid"].includes(purchaseResult.status)) {
+          console.error("Seller reservation requires review", purchaseResult.reason || purchaseResult.status);
+          return jsonResponse(200, { received: true });
+        }
+      }
+      const sellerResult = await settleSellerPayment(db, payment);
+      if (!["not_seller_order", "paid", "already_paid", "pending", "cancelled", "rejected", "expired",
+        "refunded", "charged_back", "reversed_without_commission", "already_adjusted", "adjusted", "ignored"].includes(sellerResult.status)) {
+        console.error("Seller payment requires review", sellerResult.reason || sellerResult.status);
+      }
+      const isFullReversal = ["refunded", "charged_back"].includes(payment.status)
+        && (!Number.isFinite(reportedRefundCents) || reportedRefundCents <= 0
+          || fullRefundByAmount)
+        || (payment.status === "approved" && fullRefundByAmount);
+      const isFailedPayment = ["cancelled", "rejected", "expired"].includes(payment.status)
+        && sellerResult.status === payment.status;
+      if ((isFullReversal || isFailedPayment)
+          && Array.isArray(order.registrationIds) && order.registrationIds.length) {
+        const batch = db.batch();
+        for (const registrationId of order.registrationIds) {
+          const registrationRef = db.collection("registrations").doc(registrationId);
+          batch.set(registrationRef, {
+            status: isFullReversal
+              ? "refunded"
+              : "cancelled",
+            sellerPaymentStatus: payment.status,
+            sellerPaymentUpdatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+          }, { merge: true });
+        }
+        await batch.commit();
+      }
+      return jsonResponse(200, { received: true });
+    }
+
+    if (payment.status !== "approved") return jsonResponse(200, { received: true });
     let result = await creditApprovedTokenOrder(payment);
     if (result.status === "not_found") {
       result = await completePurchase(String(payment.external_reference), { payment });

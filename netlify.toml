@@ -43,6 +43,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/seller-central"
+  to = "/.netlify/functions/seller-central"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/freefire/analyze"
   to = "/.netlify/functions/freefire-analyze"
   status = 200

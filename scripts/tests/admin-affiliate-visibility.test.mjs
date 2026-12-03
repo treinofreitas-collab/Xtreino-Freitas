@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../../artifacts/xtreino/public/admin.js', import.meta.url), 'utf8');
+const adminPageSource = readFileSync(new URL('../../artifacts/xtreino/public/admin.html', import.meta.url), 'utf8');
 
 const sectionPages = {
     sectionKPIs: 'page-principal',
@@ -21,6 +22,7 @@ const sectionPages = {
     sectionAffiliateSales: 'page-financeiro',
     sectionAffiliatePayouts: 'page-financeiro',
     sectionAffiliatePanel: 'page-financeiro',
+    sectionSellerCentral: 'page-financeiro',
     sectionPasseBooyah: 'page-financeiro',
     sectionHighlights: 'page-conteudo',
     sectionNews: 'page-conteudo',
@@ -37,7 +39,12 @@ function mockElement(id, initiallyHidden = false) {
     return {
         id,
         parentPageId: sectionPages[id] || null,
-        style: {},
+        hidden: false,
+        style: {
+            setProperty() {},
+            removeProperty() {},
+        },
+        setAttribute() {},
         classList: {
             add: name => classes.add(name),
             remove: name => classes.delete(name),
@@ -87,4 +94,23 @@ test('somente o cargo afiliado vê o painel e continua sem as demais seções', 
     assert.equal(document.getElementById('sectionAffiliatePanel').style.display, 'block');
     assert.equal(document.getElementById('sectionAffiliatePanel').classList.contains('hidden'), false);
     assert.equal(document.getElementById('sectionOrders').style.display, 'none');
+});
+
+test('Vendedor vê e edita somente a Central de Vendedores', () => {
+    const { context, document } = visibilityHarness();
+    context.controlSectionVisibility('vendedor');
+    assert.deepEqual([...context.window.ROLE_SECTIONS.vendedor], ['sectionSellerCentral']);
+    assert.equal(document.getElementById('sectionSellerCentral').style.display, '');
+    for (const section of ['sectionUsers', 'sectionTokens', 'sectionCoupons', 'sectionAffiliates', 'sectionProducts']) {
+        assert.equal(document.getElementById(section).style.display, 'none', `${section} deve ficar oculta`);
+    }
+    assert.match(source, /vendedor:\s*\['#sectionSellerCentral','#adminSidebarToggle','#btnRefreshRole','#btnLogout'\]/);
+    assert.match(adminPageSource, /adminRoleLower[\s\S]*?=== 'vendedor'[\s\S]*?sectionId !== 'sectionSellerCentral'[\s\S]*?sectionId = 'sectionSellerCentral'/);
+    assert.match(adminPageSource, /id="sellerSelfPanel" class="hidden"/);
+    assert.match(adminPageSource, /id="sellerAccessNotice" class="[^"]*">[\s\S]*?Verificando a ativação/);
+    assert.match(adminPageSource, /id="sellerOrderForm" class="hidden/);
+    assert.match(source, /sellerIsActive = profile\.active === true/);
+    assert.match(source, /sellerOrderForm'\)\?\.classList\.toggle\('hidden', !sellerIsActive\)/);
+    assert.match(source, /void loadSellerEvents\(\);[\s\S]*?sellerCentralRequest\('seller-dashboard'\)/);
+    assert.match(source, /sellerAccessNotice[\s\S]*?Não foi possível verificar o acesso de vendedor/);
 });

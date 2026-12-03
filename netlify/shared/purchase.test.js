@@ -79,6 +79,19 @@ const { preparePurchase, completePurchase, payPurchaseWithTokens, eventPrice, sa
 const { handler: webhook } = require("../functions/mp-webhook");
 const crypto = require("node:crypto");
 
+test("seller role cannot confirm another user's purchase while Operator keeps its access", async () => {
+  currentDb = fakeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "users/operator-a": { role: "operador" },
+  });
+  await assertCanConfirm("vendor-a", "vendor-a");
+  await assert.rejects(
+    assertCanConfirm("vendor-a", "customer-a"),
+    error => error.statusCode === 403,
+  );
+  await assertCanConfirm("operator-a", "customer-a");
+});
+
 function fakeStorage(seed = {}) {
   const files = new Map(Object.entries(seed).map(([name, value]) => [name, {
     contents: Buffer.from(value.contents || "logo"),
