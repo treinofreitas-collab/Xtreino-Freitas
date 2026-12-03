@@ -187,6 +187,7 @@ async function checkAvailability(db, body) {
   const isSoloLegacyEvent = isSoloEvent && !config?.eventType;
   const types = [...new Set([
     eventType,
+    adminEventId,
     canonicalType,
     ...(isIntensivo
       ? [config?.name, config?.label, config?.title, "intensivo-freitas", "intensivo"]

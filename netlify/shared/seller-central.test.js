@@ -170,10 +170,14 @@ test("manual seller order uses server identity and the trusted event price", asy
   });
   const originalFetch = global.fetch;
   const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousTestToken = process.env.MP_TEST_ACCESS_TOKEN;
   const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  const previousNodeEnv = process.env.NODE_ENV;
   let request;
   let paymentRequests = 0;
-  process.env.MP_ACCESS_TOKEN = "test-access";
+  delete process.env.MP_ACCESS_TOKEN;
+  process.env.MP_TEST_ACCESS_TOKEN = "test-access";
+  process.env.NODE_ENV = "development";
   process.env.MP_WEBHOOK_SECRET = "test-webhook";
   global.fetch = async (url, options) => {
     paymentRequests += 1;
@@ -195,7 +199,6 @@ test("manual seller order uses server identity and the trusted event price", asy
       category: "Duplas",
       fulfillment: "manual",
       customerName: "Cliente Teste",
-      customerEmail: "cliente@example.com",
       customerPhone: "11999990000",
       quantity: 2,
       requestId: "request_1234567890",
@@ -209,7 +212,8 @@ test("manual seller order uses server identity and the trusted event price", asy
     assert.equal(order.amountCents, 2500);
     assert.equal(order.paymentStatus, "pending");
     assert.equal(request.body.transaction_amount, 25);
-    assert.equal(request.body.payer.email, "cliente@example.com");
+    assert.equal(order.customerEmail, "");
+    assert.equal(request.body.payer.email, "a@example.com");
     assert.equal(request.body.external_reference, result.reference);
     assert.match(request.options.headers.Authorization, /^Bearer test-access$/);
     assert.equal(result.qrCode, "pix-code");
@@ -223,8 +227,352 @@ test("manual seller order uses server identity and the trusted event price", asy
     global.fetch = originalFetch;
     if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
     else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousTestToken === undefined) delete process.env.MP_TEST_ACCESS_TOKEN;
+    else process.env.MP_TEST_ACCESS_TOKEN = previousTestToken;
     if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
     else process.env.MP_WEBHOOK_SECRET = previousSecret;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+});
+
+test("Mercado Pago 401 explains the rejected token and confirms no Pix was created", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "a@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-a": {
+      name: "Copa Freitas", status: "Aberto", entrada: "PAGO", preco: 12.5,
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousTestToken = process.env.MP_TEST_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  const previousNodeEnv = process.env.NODE_ENV;
+  delete process.env.MP_ACCESS_TOKEN;
+  process.env.MP_TEST_ACCESS_TOKEN = "rejected-test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  process.env.NODE_ENV = "development";
+  global.fetch = async () => ({
+    ok: false,
+    status: 401,
+    json: async () => ({ cause: [{ code: 7 }] }),
+  });
+  try {
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", {
+        action: "create-order",
+        eventId: "event-a",
+        fulfillment: "manual",
+        customerName: "Cliente Teste",
+        customerPhone: "11999990000",
+        quantity: 1,
+        requestId: "rejected_token_12345",
+      }),
+      error => error.statusCode === 401
+        && error.code === "MP_ACCESS_TOKEN_REJECTED"
+        && /access token de teste/i.test(error.message)
+        && /nenhuma cobrança pix foi criada/i.test(error.message),
+    );
+    const orderPath = database.paths().find(path => path.startsWith("seller_orders/"));
+    const order = database.read(orderPath);
+    assert.equal(order?.paymentId, undefined);
+    assert.equal(order?.paymentStatus, "creating");
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousTestToken === undefined) delete process.env.MP_TEST_ACCESS_TOKEN;
+    else process.env.MP_TEST_ACCESS_TOKEN = previousTestToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+});
+
+test("seller hour lookup includes only configured public slots that remain available", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "a@example.com" },
+    "seller_profiles/vendor-a": { active: true },
+    "adminEvents/event-a": {
+      eventType: "modo-liga", name: "Treino Modo Liga", status: "Aberto", entrada: "PAGO", preco: 3, vagas: 1,
+    },
+    "event_hour_locks/locked-15": { eventType: "modo-liga", hour: "15:00", locked: true },
+    "schedule_overrides/locked-16": {
+      eventType: "modo-liga", date: "2099-01-01", hour: "16h", locked: true,
+    },
+    "registrations/taken-17": {
+      eventType: "modo-liga", adminEventId: "event-a", date: "2099-01-01",
+      schedule: "17h", status: "paid",
+    },
+  });
+
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 1,
+  });
+  assert.deepEqual(result.hours, [0, 14, 18, 19, 20, 21, 22, 23]);
+  const fullForTwo = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 2,
+  });
+  assert.deepEqual(fullForTwo.hours, []);
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 0,
+    }),
+    error => error.statusCode === 400 && /quantidade/.test(error.message),
+  );
+});
+
+test("booking order repeats one team name for every vacancy and uses the seller account email for Pix", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-a": {
+      name: "Treino Freitas", eventType: "xtreino-tokens", status: "Aberto",
+      entrada: "PAGO", preco: 5, vagas: 12,
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  let paymentRequest;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async (_url, options) => {
+    paymentRequest = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({
+        id: 54321,
+        status: "pending",
+        point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
+      }),
+    };
+  };
+  try {
+    const result = await sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      requestId: "booking_request_123456",
+      eventId: "event-a",
+      fulfillment: "booking",
+      teamName: "Team Freitas",
+      customerPhone: "11999990000",
+      quantity: 2,
+      date: "2099-01-01",
+      hour: "14",
+    });
+    const order = database.read(`seller_orders/${result.reference}`);
+    const registrations = [1, 2].map(index => database.read(`registrations/${result.reference}_${index}`));
+    assert.deepEqual(order.teamNames, ["Team Freitas", "Team Freitas"]);
+    assert.deepEqual(registrations.map(registration => registration.teamName), ["Team Freitas", "Team Freitas"]);
+    assert.equal(order.customerEmail, "");
+    assert.equal(order.customerPhone, "11999990000");
+    assert.equal(paymentRequest.payer.email, "vendedor@example.com");
+    assert.equal(result.amountCents, 1000);
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("seller combines different events and hours in one Pix with per-item reservations", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-a": {
+      name: "Treino Freitas", eventType: "xtreino-tokens",
+      status: "Aberto", entrada: "PAGO", preco: 5, vagas: 20,
+    },
+    "adminEvents/event-b": {
+      name: "Arena BMX", eventType: "arena-bmx",
+      status: "Aberto", entrada: "PAGO", preco: 7.5, vagas: 20,
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  let paymentRequest;
+  let paymentRequests = 0;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async (_url, options) => {
+    paymentRequests += 1;
+    paymentRequest = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({
+        id: 65432,
+        status: "pending",
+        point_of_interaction: { transaction_data: { qr_code: "combined-pix", qr_code_base64: "cXJjb2Rl" } },
+      }),
+    };
+  };
+  try {
+    const body = {
+      action: "create-order",
+      requestId: "multi_booking_12345",
+      fulfillment: "booking",
+      teamName: "Squad Freitas",
+      customerPhone: "11999990000",
+      items: [
+        { eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 2 },
+        { eventId: "event-a", date: "2099-01-01", hour: "15", quantity: 1 },
+        { eventId: "event-b", date: "2099-01-02", hour: "16", quantity: 1 },
+      ],
+    };
+    const result = await sellerCentralAction(database, "vendor-a", body);
+    const order = database.read(`seller_orders/${result.reference}`);
+    assert.equal(result.amountCents, 2250);
+    assert.equal(result.quantity, 4);
+    assert.equal(result.items.length, 3);
+    assert.equal(order.amountCents, 2250);
+    assert.equal(order.itemCount, 3);
+    assert.deepEqual(order.items.map(item => item.amountCents), [1000, 500, 750]);
+    assert.equal(order.registrationIds.length, 4);
+    assert.deepEqual(order.teamNames, ["Squad Freitas", "Squad Freitas", "Squad Freitas", "Squad Freitas"]);
+    assert.equal(paymentRequest.transaction_amount, 22.5);
+    assert.equal(paymentRequest.payer.email, "vendedor@example.com");
+    assert.match(paymentRequest.description, /Treino Freitas \+ Arena BMX/);
+    const registrations = order.registrationIds.map(id => database.read(`registrations/${id}`));
+    assert.deepEqual(registrations.map(registration => [
+      registration.adminEventId, registration.date, registration.hour, registration.teamName,
+    ]), [
+      ["event-a", "2099-01-01", "14:00", "Squad Freitas"],
+      ["event-a", "2099-01-01", "14:00", "Squad Freitas"],
+      ["event-a", "2099-01-01", "15:00", "Squad Freitas"],
+      ["event-b", "2099-01-02", "16:00", "Squad Freitas"],
+    ]);
+    assert.ok(registrations.every(registration => registration.external_reference === result.reference));
+
+    const retry = await sellerCentralAction(database, "vendor-a", body);
+    assert.equal(retry.reference, result.reference);
+    assert.equal(retry.amountCents, 2250);
+    assert.equal(paymentRequests, 1);
+    const settlement = await settleSellerPayment(database, {
+      id: "65432",
+      external_reference: result.reference,
+      status: "approved",
+      transaction_amount: 22.5,
+      transaction_amount_refunded: 0,
+    });
+    assert.equal(settlement.status, "paid");
+    assert.equal(database.read(`seller_commissions/${result.reference}`).baseAmountCents, 2250);
+    assert.equal(database.read(`seller_commissions/${result.reference}`).amountCents, 563);
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", {
+        ...body,
+        items: [body.items[0], body.items[1], { ...body.items[2], hour: "17" }],
+      }),
+      error => error.statusCode === 409,
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("one unavailable cart item prevents every reservation and the Pix charge", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true },
+    "adminEvents/event-a": {
+      name: "Treino Freitas", eventType: "xtreino-tokens",
+      status: "Aberto", entrada: "PAGO", preco: 5, vagas: 20,
+    },
+    "adminEvents/event-b": {
+      name: "Arena BMX", eventType: "arena-bmx",
+      status: "Aberto", entrada: "PAGO", preco: 7.5, vagas: 20,
+    },
+    "schedule_overrides/locked-event-b": {
+      eventType: "arena-bmx", date: "2099-01-02", hour: "16h", locked: true,
+    },
+  });
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  let paymentRequests = 0;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async () => {
+    paymentRequests += 1;
+    throw new Error("Pix should not be created for an unavailable item");
+  };
+  try {
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", {
+        action: "create-order",
+        requestId: "unavailable_cart_123",
+        fulfillment: "booking",
+        teamName: "Squad Freitas",
+        customerPhone: "11999990000",
+        items: [
+          { eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 1 },
+          { eventId: "event-b", date: "2099-01-02", hour: "16", quantity: 1 },
+        ],
+      }),
+      error => error.statusCode === 400 && /não há vagas suficientes/i.test(error.message),
+    );
+    assert.equal(paymentRequests, 0);
+    assert.equal(database.paths().some(path => path.startsWith("seller_orders/")), false);
+    assert.equal(database.paths().some(path => path.startsWith("registrations/")), false);
+  } finally {
+    global.fetch = originalFetch;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("missing Pix configuration blocks booking before creating an order or reservations", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-a": {
+      name: "Treino Freitas", eventType: "xtreino-tokens",
+      status: "Aberto", entrada: "PAGO", preco: 5, vagas: 20,
+    },
+  });
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousTestToken = process.env.MP_TEST_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  const previousNodeEnv = process.env.NODE_ENV;
+  delete process.env.MP_ACCESS_TOKEN;
+  delete process.env.MP_TEST_ACCESS_TOKEN;
+  delete process.env.MP_WEBHOOK_SECRET;
+  process.env.NODE_ENV = "development";
+  try {
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", {
+        action: "create-order",
+        requestId: "missing_pix_config_123",
+        fulfillment: "booking",
+        teamName: "Squad Freitas",
+        customerPhone: "11999990000",
+        items: [{ eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 1 }],
+      }),
+      error => error.statusCode === 503
+        && error.code === "PIX_CONFIG_MISSING"
+        && /nenhum novo pedido ou reserva foi criado/i.test(error.message),
+    );
+    assert.equal(database.paths().some(path => path.startsWith("seller_orders/")), false);
+    assert.equal(database.paths().some(path => path.startsWith("registrations/")), false);
+  } finally {
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousTestToken === undefined) delete process.env.MP_TEST_ACCESS_TOKEN;
+    else process.env.MP_TEST_ACCESS_TOKEN = previousTestToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
   }
 });
 
@@ -251,7 +599,9 @@ test("payment webhook settlement is idempotent and refunds create immutable adju
   };
   assert.deepEqual(await settleSellerPayment(database, payment), { status: "paid", commissionCents: 250 });
   assert.deepEqual(await settleSellerPayment(database, payment), { status: "already_paid" });
-  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 250);
+  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 0);
+  assert.equal(database.read(`seller_wallets/vendor-a`).availableCents, 250);
+  assert.equal(database.read(`seller_commissions/${reference}`).status, "available");
   assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 250);
   assert.equal(database.read(`seller_ledger/commission_${reference}`).creditCents, 250);
 
@@ -261,7 +611,8 @@ test("payment webhook settlement is idempotent and refunds create immutable adju
   });
   assert.equal(partialRefund.status, "adjusted");
   assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 150);
-  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 150);
+  assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 0);
+  assert.equal(database.read(`seller_wallets/vendor-a`).availableCents, 150);
   assert.equal(database.read(`seller_ledger/refund_${reference}_400`).debitCents, 100);
 
   const fullRefund = await settleSellerPayment(database, {
@@ -272,6 +623,7 @@ test("payment webhook settlement is idempotent and refunds create immutable adju
   assert.equal(fullRefund.status, "adjusted");
   assert.equal(database.read(`seller_commissions/${reference}`).status, "reversed");
   assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 0);
+  assert.equal(database.read(`seller_wallets/vendor-a`).availableCents, 0);
   assert.equal(database.read(`seller_ledger/refund_${reference}_1000`).debitCents, 150);
   assert.equal(database.read(`seller_orders/${reference}`).paymentStatus, "refunded");
 });
@@ -317,9 +669,10 @@ test("signed Mercado Pago webhook settles seller sales only after approval", asy
     providerPayment = { ...providerPayment, status: "approved" };
     assert.equal((await handler(webhookEvent)).statusCode, 200);
     assert.equal(database.read(`seller_orders/${reference}`).paymentStatus, "paid");
-    assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 500);
+    assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 0);
+    assert.equal(database.read(`seller_wallets/vendor-a`).availableCents, 500);
     assert.equal((await handler(webhookEvent)).statusCode, 200);
-    assert.equal(database.read(`seller_wallets/vendor-a`).pendingCents, 500);
+    assert.equal(database.read(`seller_wallets/vendor-a`).availableCents, 500);
     assert.equal(database.read(`seller_commissions/${reference}`).amountCents, 500);
   } finally {
     global.fetch = originalFetch;
@@ -330,28 +683,34 @@ test("signed Mercado Pago webhook settles seller sales only after approval", asy
   }
 });
 
-test("withdrawals reserve available balance and reject requests above it", async () => {
+test("withdrawals require at least R$30 and reserve available balance", async () => {
   database = makeDatabase({
     "users/vendor-a": { role: "vendedor" },
     "seller_profiles/vendor-a": { active: true },
     "seller_wallets/vendor-a": {
-      pendingCents: 0, availableCents: 1500, processingCents: 0, paidCents: 0, refundDebtCents: 0,
+      pendingCents: 0, availableCents: 5000, processingCents: 0, paidCents: 0, refundDebtCents: 0,
     },
   });
   await assert.rejects(
     sellerCentralAction(database, "vendor-a", {
-      action: "request-withdrawal", amount: 15.01, pixKey: "seller-key",
+      action: "request-withdrawal", amount: 29.99, pixKey: "seller-key",
+    }),
+    error => error.statusCode === 409 && /mínimo.*30,00/.test(error.message),
+  );
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "request-withdrawal", amount: 50.01, pixKey: "seller-key",
     }),
     error => error.statusCode === 409,
   );
   const result = await sellerCentralAction(database, "vendor-a", {
-    action: "request-withdrawal", amount: 10, pixKey: "seller-key",
+    action: "request-withdrawal", amount: 30, pixKey: "seller-key",
   });
   assert.equal(result.status, "requested");
-  assert.equal(database.read("seller_wallets/vendor-a").availableCents, 500);
-  assert.equal(database.read("seller_wallets/vendor-a").processingCents, 1000);
+  assert.equal(database.read("seller_wallets/vendor-a").availableCents, 2000);
+  assert.equal(database.read("seller_wallets/vendor-a").processingCents, 3000);
   const withdrawal = database.read(`seller_withdrawals/${result.withdrawalId}`);
-  assert.equal(withdrawal.amountCents, 1000);
+  assert.equal(withdrawal.amountCents, 3000);
   assert.equal(withdrawal.status, "requested");
 });
 
@@ -398,9 +757,10 @@ test("administrators configure seller access with an audit record and register m
   assert.ok(database.read("seller_audit_logs/manual_enrollment_manual-a"));
 });
 
-test("releasing a commission first repays recorded refund debt", async () => {
+test("seller dashboard automatically releases legacy commissions and repays refund debt", async () => {
   database = makeDatabase({
-    "users/manager-a": { role: "ceo" },
+    "users/vendor-a": { role: "vendedor" },
+    "seller_profiles/vendor-a": { active: true },
     "seller_commissions/commission-a": {
       sellerUid: "vendor-a", orderId: "order-a", amountCents: 500, status: "pending",
     },
@@ -408,14 +768,17 @@ test("releasing a commission first repays recorded refund debt", async () => {
       pendingCents: 500, availableCents: 0, processingCents: 0, paidCents: 0, refundDebtCents: 200,
     },
   });
-  const result = await sellerCentralAction(database, "manager-a", {
-    action: "admin-release-commission", commissionId: "commission-a",
-  });
-  assert.equal(result.status, "released");
+  const result = await sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" });
+  assert.equal(result.wallet.pendingCents, 0);
+  assert.equal(result.wallet.availableCents, 300);
   assert.equal(database.read("seller_wallets/vendor-a").availableCents, 300);
+  assert.equal(database.read("seller_wallets/vendor-a").pendingCents, 0);
   assert.equal(database.read("seller_wallets/vendor-a").refundDebtCents, 0);
+  assert.equal(database.read("seller_commissions/commission-a").status, "available");
   assert.equal(database.read("seller_commissions/commission-a").releasedCents, 300);
   assert.equal(database.read("seller_ledger/commission_released_commission-a").balanceAfterCents, 300);
+  const refreshed = await sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" });
+  assert.equal(refreshed.wallet.availableCents, 300);
 });
 
 test("seller Firestore rules keep financial collections private and server-write-only", () => {

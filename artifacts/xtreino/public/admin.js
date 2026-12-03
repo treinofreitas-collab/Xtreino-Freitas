@@ -15432,7 +15432,7 @@ window.clearEvtImage = clearEvtImage;
 window.onEvtEntradaChange = onEvtEntradaChange;
 
 // ========== CENTRAL DE VENDEDORES ==========
-let sellerCentralState = { mode: '', self: null, admin: null, events: [] };
+let sellerCentralState = { mode: '', self: null, admin: null, events: [], availabilityRequestId: 0 };
 
 function sellerCentralEscape(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -15505,6 +15505,16 @@ async function sellerCentralRequest(action, payload = {}) {
     return data;
 }
 
+async function sellerCentralDashboardRequest() {
+    try {
+        return await sellerCentralRequest('seller-dashboard');
+    } catch (error) {
+        if (!String(error?.message || '').includes('temporariamente indisponível')) throw error;
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return sellerCentralRequest('seller-dashboard');
+    }
+}
+
 function sellerEventPriceCents(event) {
     const price = Number(event?.preco);
     return String(event?.entrada || '').toUpperCase() === 'PAGO'
@@ -15513,10 +15523,83 @@ function sellerEventPriceCents(event) {
         : 0;
 }
 
+function sellerOrderItems(order) {
+    if (Array.isArray(order?.items) && order.items.length) {
+        return order.items.map(item => {
+            const quantity = Math.max(1, Number(item.quantity) || 1);
+            const unitPriceCents = Math.max(0, Number(item.unitPriceCents) || 0);
+            return {
+                eventId: String(item.eventId || ''),
+                eventName: String(item.eventName || order.eventName || 'Evento'),
+                category: String(item.category || ''),
+                date: String(item.date || ''),
+                hour: String(item.hour || ''),
+                quantity,
+                unitPriceCents,
+                amountCents: Math.max(0, Number(item.amountCents) || unitPriceCents * quantity),
+            };
+        });
+    }
+    const quantity = Math.max(1, Number(order?.quantity) || 1);
+    const amountCents = Math.max(0, Number(order?.amountCents) || 0);
+    return [{
+        eventId: String(order?.eventId || ''),
+        eventName: String(order?.eventName || 'Evento'),
+        category: String(order?.category || ''),
+        date: String(order?.date || ''),
+        hour: String(order?.hour || ''),
+        quantity,
+        unitPriceCents: Math.max(0, Number(order?.unitPriceCents) || Math.round(amountCents / quantity)),
+        amountCents,
+    }];
+}
+
+function sellerOrderItemsHtml(order) {
+    return sellerOrderItems(order).map(item => {
+        const details = [
+            item.category,
+            item.date,
+            item.hour,
+            `${item.quantity} ${item.quantity === 1 ? 'vaga' : 'vagas'}`,
+            sellerCentralMoney(item.amountCents),
+        ].filter(Boolean).join(' · ');
+        return `<div>${sellerCentralEscape(item.eventName)}<span class="block text-gray-400">${sellerCentralEscape(details)}</span></div>`;
+    }).join('');
+}
+
+function sellerOrderItemsText(order) {
+    return sellerOrderItems(order).map(item => [
+        item.eventName,
+        item.category,
+        item.date,
+        item.hour,
+        `${item.quantity} ${item.quantity === 1 ? 'vaga' : 'vagas'}`,
+        sellerCentralMoney(item.amountCents),
+    ].filter(Boolean).join(' · ')).join(' | ');
+}
+
+function splitSellerOrderCents(totalCents, weights) {
+    const total = Math.max(0, Math.round(Number(totalCents) || 0));
+    const safeWeights = weights.map(value => Math.max(0, Math.round(Number(value) || 0)));
+    const weightTotal = safeWeights.reduce((sum, value) => sum + value, 0);
+    if (!safeWeights.length || !weightTotal) return safeWeights.map(() => 0);
+    const portions = safeWeights.map((weight, index) => ({
+        index,
+        cents: Math.floor(total * weight / weightTotal),
+        remainder: (total * weight) % weightTotal,
+    }));
+    let remaining = total - portions.reduce((sum, portion) => sum + portion.cents, 0);
+    portions.sort((first, second) => second.remainder - first.remainder || first.index - second.index);
+    for (let index = 0; index < portions.length && remaining > 0; index += 1, remaining -= 1) {
+        portions[index].cents += 1;
+    }
+    portions.sort((first, second) => first.index - second.index);
+    return portions.map(portion => portion.cents);
+}
+
 async function loadSellerEvents() {
-    const select = document.getElementById('sellerEventSelect');
-    if (!select || !window.firebaseDb) return;
-    select.innerHTML = '<option value="">Carregando eventos...</option>';
+    const container = document.getElementById('sellerOrderItems');
+    if (!container || !window.firebaseDb) return;
     try {
         const { collection, getDocs, query, where } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
         const snapshot = await getDocs(query(
@@ -15527,46 +15610,146 @@ async function loadSellerEvents() {
             .map(document => ({ id: document.id, ...document.data() }))
             .filter(event => sellerEventPriceCents(event) > 0)
             .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
-        if (!sellerCentralState.events.length) {
-            select.innerHTML = '<option value="">Nenhum evento pago aberto</option>';
-            updateSellerOrderSummary();
-            return;
+        for (const item of container.querySelectorAll('[data-order-item]')) {
+            const select = item.querySelector('[data-field="eventId"]');
+            const selectedEventId = select?.value || '';
+            if (select) {
+                const placeholder = sellerCentralState.events.length
+                    ? 'Selecione um evento'
+                    : 'Nenhum evento pago aberto';
+                select.innerHTML = `<option value="">${placeholder}</option>` + sellerCentralState.events.map(event =>
+                    `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name || event.id)} · ${sellerCentralMoney(sellerEventPriceCents(event))}/vaga</option>`
+                ).join('');
+                if (sellerCentralState.events.some(event => event.id === selectedEventId)) {
+                    select.value = selectedEventId;
+                }
+                select.disabled = sellerCentralState.events.length === 0;
+            }
+            updateSellerItemCategoryOptions(item);
+            if (select?.value) void loadSellerAvailableHours(item);
         }
-        select.innerHTML = '<option value="">Selecione um evento</option>' + sellerCentralState.events.map(event =>
-            `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name || event.id)} · ${sellerCentralMoney(sellerEventPriceCents(event))}/vaga</option>`
-        ).join('');
         updateSellerOrderSummary();
     } catch (error) {
-        select.innerHTML = '<option value="">Falha ao carregar eventos</option>';
         sellerCentralNotice(error.message || 'Não foi possível carregar os eventos.', 'error');
     }
 }
 
-function updateSellerOrderSummary() {
-    const event = sellerCentralState.events.find(item => item.id === document.getElementById('sellerEventSelect')?.value);
-    const quantity = Math.max(1, Math.floor(Number(document.getElementById('sellerQuantity')?.value) || 1));
-    const summary = document.getElementById('sellerOrderSummary');
-    if (!summary) return;
-    if (!event) {
-        summary.textContent = 'Selecione um evento para ver o valor.';
-        return;
-    }
-    const total = sellerEventPriceCents(event) * quantity;
-    const mode = document.getElementById('sellerFulfillmentSelect')?.value === 'booking'
-        ? 'A reserva só será confirmada após validação do pagamento.'
-        : 'A inscrição será concluída manualmente após a confirmação do pagamento.';
-    summary.textContent = `${quantity} vaga(s) · ${sellerCentralMoney(total)} estimados · ${mode}`;
+function sellerOrderItemElements() {
+    return [...(document.getElementById('sellerOrderItems')?.querySelectorAll('[data-order-item]') || [])];
 }
 
-function updateSellerCategoryOptions() {
-    const event = sellerCentralState.events.find(item => item.id === document.getElementById('sellerEventSelect')?.value);
-    const field = document.getElementById('sellerCategoryField');
-    const select = document.getElementById('sellerCategorySelect');
+function addSellerOrderItem({ focusNewItem = false } = {}) {
+    const container = document.getElementById('sellerOrderItems');
+    if (!container) return;
+    const items = sellerOrderItemElements();
+    if (items.length >= 20) {
+        sellerCentralNotice('Uma cobrança pode ter no máximo 20 itens.', 'error');
+        return;
+    }
+    const options = sellerCentralState.events.length
+        ? '<option value="">Selecione um evento</option>' + sellerCentralState.events.map(event =>
+            `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name || event.id)} · ${sellerCentralMoney(sellerEventPriceCents(event))}/vaga</option>`
+        ).join('')
+        : '<option value="">Carregando eventos...</option>';
+    const index = items.length + 1;
+    const today = sellerCentralDateKey(new Date());
+    container.insertAdjacentHTML('beforeend', `
+        <section data-order-item class="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <h5 data-item-title class="text-xs font-bold text-gray-700">Item ${index}</h5>
+                <button type="button" data-remove-order-item class="rounded px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" aria-label="Remover item">Remover</button>
+            </div>
+            <label class="block text-xs font-semibold text-gray-600">Evento
+                <select data-field="eventId" required class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">${options}</select>
+            </label>
+            <label data-category-field class="hidden block text-xs font-semibold text-gray-600">Modalidade ou categoria
+                <select data-field="category" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                    <option value="">Selecione</option>
+                </select>
+            </label>
+            <div class="grid sm:grid-cols-3 gap-3">
+                <label class="block text-xs font-semibold text-gray-600">Data da reserva
+                    <input data-field="date" required type="date" min="${today}" value="${today}" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                </label>
+                <fieldset class="block text-xs font-semibold text-gray-600 sm:col-span-2">
+                    <legend>Horários disponíveis</legend>
+                    <div data-hours-list role="group" aria-label="Selecione um ou mais horários" class="mt-1 grid max-h-28 gap-1 overflow-y-auto rounded-lg border border-gray-300 bg-white p-1.5" style="grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));">
+                        <p class="col-span-full text-xs font-normal text-gray-500">Selecione um evento e uma data para ver os horários.</p>
+                    </div>
+                </fieldset>
+                <label class="block text-xs font-semibold text-gray-600">Quantidade de vagas
+                    <input data-field="quantity" required type="number" min="1" max="20" value="1" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                </label>
+            </div>
+        </section>`);
+    const newItem = container.lastElementChild;
+    updateSellerOrderItemControls();
+    updateSellerOrderSummary();
+    if (focusNewItem && newItem) {
+        requestAnimationFrame(() => {
+            newItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            newItem.querySelector('[data-field="eventId"]')?.focus({ preventScroll: true });
+        });
+    }
+}
+
+function updateSellerOrderItemControls() {
+    const items = sellerOrderItemElements();
+    items.forEach((item, index) => {
+        const title = item.querySelector('[data-item-title]');
+        const remove = item.querySelector('[data-remove-order-item]');
+        if (title) title.textContent = `Item ${index + 1}`;
+        if (remove) remove.classList.toggle('hidden', items.length <= 1);
+    });
+    const addButton = document.getElementById('sellerAddOrderItem');
+    if (addButton) addButton.disabled = items.length >= 20;
+}
+
+function updateSellerOrderSummary() {
+    const summary = document.getElementById('sellerOrderSummary');
+    if (!summary) return;
+    const rows = sellerOrderItemElements();
+    const selectedSlots = rows.flatMap(row => {
+        const eventId = row.querySelector('[data-field="eventId"]')?.value || '';
+        const event = sellerCentralState.events.find(entry => entry.id === eventId);
+        const quantity = Math.max(1, Math.floor(Number(row.querySelector('[data-field="quantity"]')?.value) || 1));
+        return [...row.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
+            .map(button => ({ event, quantity, hour: button.dataset.hour }));
+    }).filter(slot => slot.event);
+    const pendingRows = rows.filter(row => !row.querySelector('[data-field="eventId"]')?.value
+        || !row.querySelector('[data-field="hour"]:checked')).length;
+    if (!selectedSlots.length) {
+        summary.classList.remove('border-rose-200', 'bg-rose-50', 'text-rose-700');
+        summary.textContent = rows.length
+            ? 'Marque um ou mais horários disponíveis para ver o valor.'
+            : 'Adicione um evento para ver o valor.';
+        return;
+    }
+    const totalQuantity = selectedSlots.reduce((sum, slot) => sum + slot.quantity, 0);
+    const totalCents = selectedSlots.reduce((sum, slot) => sum + sellerEventPriceCents(slot.event) * slot.quantity, 0);
+    if (totalQuantity > 20) {
+        summary.textContent = `O máximo é 20 vagas por cobrança. Reduza a quantidade (atual: ${totalQuantity}).`;
+        summary.classList.add('border-rose-200', 'bg-rose-50', 'text-rose-700');
+        return;
+    }
+    summary.classList.remove('border-rose-200', 'bg-rose-50', 'text-rose-700');
+    const pendingText = pendingRows
+        ? ` · ${pendingRows} ${pendingRows === 1 ? 'linha pendente' : 'linhas pendentes'}`
+        : '';
+    summary.textContent = `${selectedSlots.length} ${selectedSlots.length === 1 ? 'horário' : 'horários'} · ${totalQuantity} ${totalQuantity === 1 ? 'vaga' : 'vagas'} · ${sellerCentralMoney(totalCents)} estimados${pendingText} · Um único Pix para tudo.`;
+}
+
+function updateSellerItemCategoryOptions(item) {
+    const eventId = item?.querySelector('[data-field="eventId"]')?.value || '';
+    const event = sellerCentralState.events.find(entry => entry.id === eventId);
+    const field = item?.querySelector('[data-category-field]');
+    const select = item?.querySelector('[data-field="category"]');
     if (!field || !select) return;
     const categories = Array.isArray(event?.categories) ? event.categories
         : Array.isArray(event?.modalidades) ? event.modalidades
             : Array.isArray(event?.categoryOptions) ? event.categoryOptions
                 : Array.isArray(event?.category) ? event.category : [];
+    const selectedValue = select.value;
     field.classList.toggle('hidden', categories.length === 0);
     select.required = categories.length > 0;
     select.innerHTML = '<option value="">Selecione</option>' + categories.map(item => {
@@ -15576,28 +15759,82 @@ function updateSellerCategoryOptions() {
             : String(item?.label ?? item?.name ?? item?.value ?? '');
         return `<option value="${sellerCentralEscape(value)}">${sellerCentralEscape(label)}</option>`;
     }).join('');
+    const validValues = categories.map(option => typeof option === 'string' ? option
+        : String(option?.id ?? option?.value ?? option?.name ?? option?.label ?? ''));
+    if (validValues.includes(selectedValue)) select.value = selectedValue;
 }
 
-function toggleSellerBookingFields() {
-    const booking = document.getElementById('sellerFulfillmentSelect')?.value === 'booking';
-    const fields = document.getElementById('sellerBookingFields');
-    if (fields) fields.classList.toggle('hidden', !booking);
-    const date = document.getElementById('sellerBookingDate');
-    const hour = document.getElementById('sellerBookingHour');
-    const names = document.getElementById('sellerTeamNames');
-    if (date) date.required = booking;
-    if (hour) hour.required = booking;
-    if (names) names.required = false;
-    updateSellerOrderSummary();
+async function loadSellerAvailableHours(item) {
+    const hoursList = item?.querySelector('[data-hours-list]');
+    const eventId = item?.querySelector('[data-field="eventId"]')?.value || '';
+    const date = item?.querySelector('[data-field="date"]')?.value || '';
+    const quantity = Math.max(1, Math.floor(Number(item?.querySelector('[data-field="quantity"]')?.value) || 1));
+    if (!hoursList) return;
+    const requestId = (Number(item.dataset.availabilityRequestId) || 0) + 1;
+    item.dataset.availabilityRequestId = String(requestId);
+    if (!eventId || !date) {
+        hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Selecione um evento e uma data para ver os horários.</p>';
+        return;
+    }
+    const previouslySelectedHours = [...hoursList.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
+        .map(button => button.dataset.hour);
+    hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Verificando horários disponíveis...</p>';
+    try {
+        const result = await sellerCentralRequest('seller-available-hours', { eventId, date, quantity });
+        if (!item.isConnected || requestId !== Number(item.dataset.availabilityRequestId)
+            || eventId !== item.querySelector('[data-field="eventId"]')?.value
+            || date !== item.querySelector('[data-field="date"]')?.value
+            || quantity !== Math.max(1, Math.floor(Number(item.querySelector('[data-field="quantity"]')?.value) || 1))) return;
+        const hours = Array.isArray(result.hours) ? result.hours : [];
+        hoursList.innerHTML = hours.map(hour => {
+            const value = String(hour);
+            const hourNumber = Number(value.split(':')[0]);
+            const label = hourNumber === 0 ? '00h' : `${hourNumber}h`;
+            const selected = previouslySelectedHours.includes(value);
+            const stateClasses = selected
+                ? 'border-blue-600 bg-blue-600 text-white'
+                : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50';
+            return `<button type="button" data-field="hour" data-hour="${sellerCentralEscape(value)}" aria-pressed="${selected}" class="w-full whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${stateClasses}">${sellerCentralEscape(label)}</button>`;
+        }).join('');
+        if (!hours.length) hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Nenhum horário disponível nesta data.</p>';
+        updateSellerOrderSummary();
+    } catch (error) {
+        if (!item.isConnected || requestId !== Number(item.dataset.availabilityRequestId)) return;
+        hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-rose-600">Não foi possível verificar os horários.</p>';
+        sellerCentralNotice(error.message || 'Não foi possível verificar os horários disponíveis.', 'error');
+    }
 }
 
-function populateSellerBookingHours() {
-    const select = document.getElementById('sellerBookingHour');
-    if (!select || select.options.length) return;
-    select.innerHTML = Array.from({ length: 24 }, (_, hour) => {
-        const label = `${String(hour).padStart(2, '0')}:00`;
-        return `<option value="${hour}">${label}</option>`;
-    }).join('');
+function collectSellerOrderItems() {
+    const rows = sellerOrderItemElements();
+    if (!rows.length) throw new Error('Adicione pelo menos um evento ou horário.');
+    const items = rows.flatMap((row, index) => {
+        const eventId = row.querySelector('[data-field="eventId"]')?.value || '';
+        const categorySelect = row.querySelector('[data-field="category"]');
+        const date = row.querySelector('[data-field="date"]')?.value || '';
+        const selectedHours = [...row.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
+            .map(button => button.dataset.hour);
+        const quantity = Number(row.querySelector('[data-field="quantity"]')?.value);
+        if (!eventId) throw new Error(`Selecione o evento do item ${index + 1}.`);
+        if (!date) throw new Error(`Selecione a data do item ${index + 1}.`);
+        if (!selectedHours.length) throw new Error(`Marque pelo menos um horário para o item ${index + 1}.`);
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+            throw new Error(`A quantidade do item ${index + 1} deve ser entre 1 e 20.`);
+        }
+        if (categorySelect?.required && !categorySelect.value) {
+            throw new Error(`Selecione a modalidade ou categoria do item ${index + 1}.`);
+        }
+        return selectedHours.map(hour => ({
+            eventId,
+            category: categorySelect?.value || '',
+            date,
+            hour,
+            quantity,
+        }));
+    });
+    const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+    if (totalQuantity > 20) throw new Error('O máximo é 20 vagas por cobrança.');
+    return items;
 }
 
 function renderSellerPix(result) {
@@ -15606,8 +15843,17 @@ function renderSellerPix(result) {
     const qr = document.getElementById('sellerPixQr');
     if (!panel || !code || !qr) return;
     code.value = result.qrCode || '';
+    const itemDetails = Array.isArray(result.items) && result.items.length
+        ? result.items.map(item => [
+            item.eventName || 'Evento',
+            item.category,
+            item.date,
+            item.hour,
+            `${Number(item.quantity || 1)} vaga(s)`,
+        ].filter(Boolean).join(' · ')).join(' | ')
+        : `${result.eventName || 'Evento'} · ${Number(result.quantity || 1)} vaga(s)`;
     document.getElementById('sellerPixDetails').textContent =
-        `${result.eventName || 'Evento'} · ${Number(result.quantity || 1)} vaga(s) · ${sellerCentralMoney(result.amountCents)} · ${sellerCentralLabel(result.paymentStatus || 'pending')} · Pedido ${result.reference}`;
+        `${itemDetails} · ${sellerCentralMoney(result.amountCents)} · ${sellerCentralLabel(result.paymentStatus || 'pending')} · Pedido ${result.reference}`;
     if (result.qrCodeBase64) {
         qr.src = `data:image/png;base64,${result.qrCodeBase64}`;
         qr.classList.remove('hidden');
@@ -15668,7 +15914,7 @@ window.exportSellerCentralCsv = function(kind) {
     if (kind === 'orders' && !admin && sellerCentralState.self) {
         const rows = sellerCentralState.self.orders.map(order => [
             sellerCentralDate(order.createdAt), order.customerName, order.customerEmail,
-            order.eventName, order.quantity, sellerCentralMoney(order.amountCents),
+            sellerOrderItemsText(order), order.quantity, sellerCentralMoney(order.amountCents),
             sellerCentralLabel(order.paymentStatus),
         ]);
         return downloadSellerCsv('minhas-vendas.csv',
@@ -15690,7 +15936,7 @@ window.exportSellerCentralCsv = function(kind) {
     const names = new Map(sellerCentralState.admin.sellers.map(seller => [seller.uid, seller.name]));
     const rows = filtered.map(order => [
         sellerCentralDate(order.createdAt), names.get(order.sellerUid) || order.sellerUid,
-        order.customerName, order.customerEmail, order.eventName, order.quantity,
+        order.customerName, order.customerEmail, sellerOrderItemsText(order), order.quantity,
         sellerCentralMoney(order.amountCents), sellerCentralLabel(order.paymentStatus),
         sellerCentralMoney(sellerCentralState.admin.commissions.find(item => item.orderId === order.id)?.amountCents),
     ]);
@@ -15711,7 +15957,7 @@ function getFilteredSellerAdminOrders() {
         const date = sellerCentralDateKey(order.createdAt);
         const commission = data.commissions.find(item => item.orderId === order.id);
         return (!sellerId || order.sellerUid === sellerId)
-            && (!eventId || order.eventId === eventId)
+            && (!eventId || sellerOrderItems(order).some(item => item.eventId === eventId))
             && (status === 'all'
                 || (status === 'pending' ? ['pending', 'creating'].includes(order.paymentStatus)
                     : status === 'refunded' ? ['refunded', 'charged_back'].includes(order.paymentStatus)
@@ -15757,8 +16003,9 @@ function renderSellerSelfPanel() {
     const filter = document.getElementById('sellerSalesStatusFilter')?.value || 'all';
     const eventFilter = document.getElementById('sellerSalesEventFilter');
     const selectedEvent = eventFilter?.value || '';
-    const orderEvents = [...new Map(orders.map(order => [order.eventId, { id: order.eventId, name: order.eventName }])).values()]
-        .filter(event => event.id);
+    const orderEvents = [...new Map(orders.flatMap(order => sellerOrderItems(order)
+        .filter(item => item.eventId)
+        .map(item => [item.eventId, { id: item.eventId, name: item.eventName }]))).values()];
     if (eventFilter) {
         eventFilter.innerHTML = '<option value="">Todos os eventos</option>' + orderEvents.map(event =>
             `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name)}</option>`
@@ -15773,7 +16020,7 @@ function renderSellerSelfPanel() {
                 : order.paymentStatus === filter))
         .filter(order => {
             const date = sellerCentralDateKey(order.createdAt);
-            return (!selectedEvent || order.eventId === selectedEvent)
+            return (!selectedEvent || sellerOrderItems(order).some(item => item.eventId === selectedEvent))
                 && (!from || date >= from) && (!to || date <= to);
         });
     const ordersBody = document.getElementById('sellerOrdersTableBody');
@@ -15786,7 +16033,7 @@ function renderSellerSelfPanel() {
             return `<tr class="border-b border-gray-100">
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
-                <td class="py-2 px-2">${sellerCentralEscape(order.eventName)}${order.date ? `<div class="text-gray-400">${sellerCentralEscape(order.date)} · ${sellerCentralEscape(order.hour || '')}</div>` : ''}<div class="text-gray-400">${order.fulfillment === 'manual' ? `Inscrição manual · ${sellerCentralEscape(sellerCentralLabel(order.enrollmentStatus || 'pending'))}` : 'Reserva automática'}</div></td>
+                <td class="py-2 px-2">${sellerOrderItemsHtml(order)}<div class="mt-1 text-gray-400">${order.fulfillment === 'manual' ? `Inscrição manual · ${sellerCentralEscape(sellerCentralLabel(order.enrollmentStatus || 'pending'))}` : 'Reserva automática'}</div></td>
                 <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}${pixAction}</td>
                 <td class="py-2 px-2">${commission ? `${sellerCentralMoney(commission.amountCents)} · ${sellerCentralEscape(sellerCentralLabel(commission.status))}` : '—'}</td>
@@ -15867,8 +16114,9 @@ function renderSellerAdminPanel() {
     }
     const eventSelect = document.getElementById('sellerAdminEventFilter');
     const selectedEvent = eventSelect?.value || '';
-    const events = [...new Map(orders.map(order => [order.eventId, { id: order.eventId, name: order.eventName }])).values()]
-        .filter(event => event.id);
+    const events = [...new Map(orders.flatMap(order => sellerOrderItems(order)
+        .filter(item => item.eventId)
+        .map(item => [item.eventId, { id: item.eventId, name: item.eventName }]))).values()];
     if (eventSelect) {
         eventSelect.innerHTML = '<option value="">Todos os eventos</option>' + events.map(event =>
             `<option value="${sellerCentralEscape(event.id)}">${sellerCentralEscape(event.name)}</option>`
@@ -15911,9 +16159,6 @@ function renderSellerAdminPanel() {
         ordersBody.innerHTML = filteredOrders.length ? filteredOrders.map(order => {
             const commission = commissions.find(item => item.orderId === order.id);
             const commissionStatus = commission?.status || 'none';
-            const releaseButton = commissionStatus === 'pending'
-                ? `<button type="button" onclick="releaseSellerCommission('${sellerCentralEscape(commission.id)}')" class="rounded bg-emerald-100 px-2 py-1 text-emerald-800">Liberar</button>`
-                : '';
             const enrollmentStatus = order.fulfillment === 'manual'
                 ? (order.enrollmentStatus === 'completed'
                     ? 'Concluída'
@@ -15925,15 +16170,14 @@ function renderSellerAdminPanel() {
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(order.sellerUid) || order.sellerUid)}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
-                <td class="py-2 px-2">${sellerCentralEscape(order.eventName)}${order.date ? `<div class="text-gray-400">${sellerCentralEscape(order.date)} · ${sellerCentralEscape(order.hour || '')}</div>` : ''}</td>
+                <td class="py-2 px-2">${sellerOrderItemsHtml(order)}</td>
                 <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
                 <td class="py-2 px-2">${commission ? sellerCentralMoney(commission.amountCents) : '—'}${commission ? `<div class="text-gray-400">${Number(commission.rate)}%</div>` : ''}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(commissionStatus))}</td>
                 <td class="py-2 px-2">${enrollmentStatus}</td>
-                <td class="py-2 px-2">${releaseButton}</td>
             </tr>`;
-        }).join('') : '<tr><td colspan="10" class="py-5 text-center text-gray-400">Nenhuma venda corresponde aos filtros.</td></tr>';
+        }).join('') : '<tr><td colspan="9" class="py-5 text-center text-gray-400">Nenhuma venda corresponde aos filtros.</td></tr>';
     }
     const withdrawalsBody = document.getElementById('sellerAdminWithdrawalsTableBody');
     if (withdrawalsBody) {
@@ -15958,15 +16202,34 @@ function renderSellerAdminPanel() {
     const reportBody = document.getElementById('sellerAdminEventReportBody');
     if (reportBody) {
         const byEvent = new Map();
+        const commissionByOrder = new Map(commissions.map(commission => [commission.orderId, commission]));
         for (const order of orders.filter(item => item.paymentStatus === 'paid')) {
-            const group = byEvent.get(order.eventId) || {
-                name: order.eventName, sellers: new Set(), count: 0, revenue: 0, commissions: 0,
-            };
-            group.sellers.add(order.sellerUid);
-            group.count += 1;
-            group.revenue += Number(order.amountCents) || 0;
-            group.commissions += Number(commissions.find(item => item.orderId === order.id)?.amountCents) || 0;
-            byEvent.set(order.eventId, group);
+            const items = sellerOrderItems(order);
+            const lineWeights = items.map(item => item.amountCents || item.unitPriceCents * item.quantity);
+            const effectiveRevenue = Math.max(0, (Number(order.amountCents) || 0) - (Number(order.refundedCents) || 0));
+            const lineRevenue = splitSellerOrderCents(effectiveRevenue, lineWeights);
+            const commission = commissionByOrder.get(order.id);
+            const lineCommissions = splitSellerOrderCents(Number(commission?.amountCents) || 0, lineWeights);
+            const byOrderEvent = new Map();
+            items.forEach((item, index) => {
+                if (!item.eventId) return;
+                const group = byOrderEvent.get(item.eventId) || {
+                    name: item.eventName, revenue: 0, commissions: 0,
+                };
+                group.revenue += lineRevenue[index] || 0;
+                group.commissions += lineCommissions[index] || 0;
+                byOrderEvent.set(item.eventId, group);
+            });
+            for (const [eventId, orderEvent] of byOrderEvent) {
+                const group = byEvent.get(eventId) || {
+                    name: orderEvent.name, sellers: new Set(), count: 0, revenue: 0, commissions: 0,
+                };
+                group.sellers.add(order.sellerUid);
+                group.count += 1;
+                group.revenue += orderEvent.revenue;
+                group.commissions += orderEvent.commissions;
+                byEvent.set(eventId, group);
+            }
         }
         const rows = [...byEvent.values()];
         reportBody.innerHTML = rows.length ? rows.map(group => `
@@ -16005,6 +16268,7 @@ window.openSellerOrderPix = function(reference) {
     if (!order?.qrCode) return sellerCentralNotice('O código Pix desta venda não está mais disponível.', 'error');
     renderSellerPix({
         reference: order.id, eventName: order.eventName, quantity: order.quantity, amountCents: order.amountCents,
+        items: order.items || [],
         qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: order.pixExpiresAt,
         paymentStatus: order.paymentStatus,
     });
@@ -16026,17 +16290,6 @@ window.saveSellerCentralProfile = async function(button) {
         sellerCentralNotice(error.message, 'error');
     } finally {
         button.disabled = false;
-    }
-};
-
-window.releaseSellerCommission = async function(commissionId) {
-    if (!confirm('Liberar esta comissão para saque?')) return;
-    try {
-        await sellerCentralRequest('admin-release-commission', { commissionId });
-        sellerCentralNotice('Comissão liberada para saque.', 'success');
-        await loadSellerCentral();
-    } catch (error) {
-        sellerCentralNotice(error.message, 'error');
     }
 };
 
@@ -16079,33 +16332,71 @@ window.saveSellerWithdrawal = async function(button) {
 
 async function bindSellerCentralForms() {
     const orderForm = document.getElementById('sellerOrderForm');
+    const itemContainer = document.getElementById('sellerOrderItems');
+    const addItemButton = document.getElementById('sellerAddOrderItem');
+    if (itemContainer && !itemContainer.dataset.bound) {
+        itemContainer.dataset.bound = 'true';
+        if (!sellerOrderItemElements().length) addSellerOrderItem();
+        itemContainer.addEventListener('click', event => {
+            const removeButton = event.target.closest('[data-remove-order-item]');
+            if (removeButton) {
+                const rows = sellerOrderItemElements();
+                if (rows.length <= 1) return;
+                removeButton.closest('[data-order-item]')?.remove();
+                updateSellerOrderItemControls();
+                updateSellerOrderSummary();
+                return;
+            }
+            const hourButton = event.target.closest('[data-field="hour"]');
+            if (!hourButton) return;
+            const selected = hourButton.getAttribute('aria-pressed') === 'true';
+            hourButton.setAttribute('aria-pressed', String(!selected));
+            hourButton.className = `w-full whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${selected
+                ? 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50'
+                : 'border-blue-600 bg-blue-600 text-white'}`;
+            updateSellerOrderSummary();
+        });
+        itemContainer.addEventListener('change', event => {
+            const row = event.target.closest('[data-order-item]');
+            if (!row) return;
+            if (event.target.matches('[data-field="eventId"]')) {
+                updateSellerItemCategoryOptions(row);
+                void loadSellerAvailableHours(row);
+            } else if (event.target.matches('[data-field="date"], [data-field="quantity"]')) {
+                void loadSellerAvailableHours(row);
+            }
+            updateSellerOrderSummary();
+        });
+        itemContainer.addEventListener('input', event => {
+            if (event.target.matches('[data-field="quantity"]')) updateSellerOrderSummary();
+        });
+    }
+    if (addItemButton && !addItemButton.dataset.bound) {
+        addItemButton.dataset.bound = 'true';
+        addItemButton.addEventListener('click', event => {
+            event.preventDefault();
+            try {
+                addSellerOrderItem({ focusNewItem: true });
+            } catch (error) {
+                console.error('[Seller Central] Falha ao adicionar item à cobrança.', error);
+                sellerCentralNotice('Não foi possível adicionar outro evento ou horário. Atualize a página e tente novamente.', 'error');
+            }
+        });
+    }
     if (orderForm && !orderForm.dataset.bound) {
         orderForm.dataset.bound = 'true';
         orderForm.addEventListener('submit', async event => {
             event.preventDefault();
             const button = document.getElementById('sellerCreateOrderButton');
-            const fulfillment = document.getElementById('sellerFulfillmentSelect').value;
-            const quantity = Math.max(1, Math.floor(Number(document.getElementById('sellerQuantity').value) || 1));
-            const customerName = document.getElementById('sellerCustomerName').value.trim();
-            const teamNames = document.getElementById('sellerTeamNames').value.split(/\r?\n/)
-                .map(name => name.trim()).filter(Boolean);
-            if (fulfillment === 'booking' && quantity === 1 && teamNames.length === 0 && customerName) {
-                teamNames.push(customerName);
-            }
+            const teamName = document.getElementById('sellerTeamName').value.trim();
             button.disabled = true;
             button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Gerando Pix...';
             try {
                 const orderPayload = {
-                    eventId: document.getElementById('sellerEventSelect').value,
-                    category: document.getElementById('sellerCategorySelect')?.value || '',
-                    fulfillment,
-                    customerName,
-                    customerEmail: document.getElementById('sellerCustomerEmail').value.trim(),
+                    fulfillment: 'booking',
+                    teamName,
                     customerPhone: document.getElementById('sellerCustomerPhone').value.trim(),
-                    quantity,
-                    teamNames,
-                    date: document.getElementById('sellerBookingDate').value,
-                    hour: document.getElementById('sellerBookingHour').value,
+                    items: collectSellerOrderItems(),
                 };
                 const signature = JSON.stringify(orderPayload);
                 if (!window._sellerOrderIntent || window._sellerOrderIntent.signature !== signature) {
@@ -16158,21 +16449,6 @@ async function bindSellerCentralForms() {
             }
         });
     }
-    const eventSelect = document.getElementById('sellerEventSelect');
-    if (eventSelect && !eventSelect.dataset.bound) {
-        eventSelect.dataset.bound = 'true';
-        eventSelect.addEventListener('change', updateSellerOrderSummary);
-        eventSelect.addEventListener('change', updateSellerCategoryOptions);
-        document.getElementById('sellerQuantity')?.addEventListener('input', updateSellerOrderSummary);
-        document.getElementById('sellerFulfillmentSelect')?.addEventListener('change', toggleSellerBookingFields);
-        toggleSellerBookingFields();
-        populateSellerBookingHours();
-        const date = document.getElementById('sellerBookingDate');
-        if (date && !date.min) {
-            const now = new Date();
-            date.min = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        }
-    }
 };
 
 async function loadSellerCentral() {
@@ -16184,9 +16460,9 @@ async function loadSellerCentral() {
         selfPanel?.classList.remove('hidden');
         adminPanel?.classList.add('hidden');
         await bindSellerCentralForms();
-        void loadSellerEvents();
+        await loadSellerEvents();
         try {
-            sellerCentralState.self = await sellerCentralRequest('seller-dashboard');
+            sellerCentralState.self = await sellerCentralDashboardRequest();
         } catch (error) {
             const accessNotice = document.getElementById('sellerAccessNotice');
             if (accessNotice) {

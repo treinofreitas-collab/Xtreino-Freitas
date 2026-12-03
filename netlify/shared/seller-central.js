@@ -10,10 +10,12 @@ const ACTIVE_PAYMENT_STATUSES = new Set(["approved"]);
 const FAILED_PAYMENT_STATUSES = new Set(["cancelled", "rejected", "expired"]);
 const REVERSED_PAYMENT_STATUSES = new Set(["refunded", "charged_back"]);
 const MAX_SELLER_QUANTITY = 20;
+const MIN_WITHDRAWAL_CENTS = 3000;
 
-function fail(message, statusCode = 400) {
+function fail(message, statusCode = 400, code = "") {
   const error = new Error(message);
   error.statusCode = statusCode;
+  if (code) error.code = code;
   throw error;
 }
 
@@ -50,12 +52,17 @@ function safeText(value, maxLength, label, { required = false } = {}) {
   return text;
 }
 
-function validEmail(value) {
+function validEmail(value, label = "cliente") {
   const email = String(value || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    fail("Informe um e-mail válido para o cliente.");
+    fail(`Informe um e-mail válido para ${label}.`);
   }
   return email;
+}
+
+function optionalEmail(value) {
+  const email = String(value || "").trim();
+  return email ? validEmail(email) : "";
 }
 
 function validDate(value) {
@@ -83,6 +90,28 @@ function safeEventPrice(event) {
   const cents = toCents(event?.preco);
   if (cents == null || cents <= 0) fail("O evento não tem um preço válido.");
   return cents;
+}
+
+function mercadoPagoConfig() {
+  const testToken = process.env.NODE_ENV === "development"
+    ? process.env.MP_TEST_ACCESS_TOKEN
+    : "";
+  return {
+    token: process.env.MP_ACCESS_TOKEN || testToken,
+    webhookSecret: process.env.MP_WEBHOOK_SECRET,
+  };
+}
+
+function requireMercadoPagoConfig() {
+  const config = mercadoPagoConfig();
+  if (!config.token || !config.webhookSecret) {
+    fail(
+      "A cobrança Pix ainda não está configurada. Nenhum novo pedido ou reserva foi criado.",
+      503,
+      "PIX_CONFIG_MISSING",
+    );
+  }
+  return config;
 }
 
 function paymentState(status) {
@@ -177,83 +206,234 @@ function eventCategory(event, requestedCategory) {
   return match.value;
 }
 
+function isModoLigaEvent(event, eventId) {
+  const normalize = value => String(value || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+  return [event?.eventType, event?.name, event?.label, event?.title, event?.modo, eventId]
+    .some(value => {
+      const normalized = normalize(value);
+      return normalized === "liga" || normalized === "acesso" || normalized.includes("modo-liga");
+    });
+}
+
+async function sellerAvailableHours(db, uid, body) {
+  await requireSeller(db, uid, { active: true });
+  const eventId = safeText(body.eventId, 160, "Evento", { required: true });
+  if (eventId.includes("/")) fail("Evento inválido.");
+  const eventSnapshot = await db.collection("adminEvents").doc(eventId).get();
+  if (!eventSnapshot.exists) fail("Evento não encontrado.", 404);
+  const event = eventSnapshot.data() || {};
+  if (String(event.status || "") !== "Aberto") fail("Este evento não está disponível para reservas.");
+  safeEventPrice(event);
+
+  const date = safeText(body.date, 10, "Data", { required: true });
+  if (!validDate(date) || date < todayInSaoPaulo()) {
+    fail("Selecione uma data válida de hoje ou futura.");
+  }
+  const quantity = Number(body.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_SELLER_QUANTITY) {
+    fail(`A quantidade deve ser entre 1 e ${MAX_SELLER_QUANTITY}.`);
+  }
+
+  // Alinha os horários oferecidos ao calendário do site: Modo Liga também aceita 00h.
+  const candidateHours = [
+    ...(isModoLigaEvent(event, eventId) ? [0] : []),
+    ...Array.from({ length: 10 }, (_, index) => index + 14),
+  ];
+  const eventType = eventTypeForBooking(event, eventId);
+  const availableByHour = {};
+  for (let index = 0; index < candidateHours.length; index += 10) {
+    const hours = candidateHours.slice(index, index + 10);
+    const availability = await checkAvailability(db, {
+      date,
+      eventType,
+      adminEventId: eventId,
+      selectedTimes: hours.map(hour => `${String(hour).padStart(2, "0")}:00`),
+      numberOfTeams: quantity,
+      teamCandidates: [],
+    });
+    Object.assign(availableByHour, availability.availabilityByHour);
+  }
+  return {
+    hours: candidateHours.filter(hour => availableByHour[String(hour).padStart(2, "0")] === true),
+  };
+}
+
 function normalizeHour(value) {
   const hour = Number(value);
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) fail("Selecione um horário válido.");
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
+async function normalizeSellerBookingItems(db, body) {
+  const requestedItems = Array.isArray(body.items)
+    ? body.items
+    : [{
+      eventId: body.eventId,
+      category: body.category,
+      date: body.date,
+      hour: body.hour,
+      quantity: body.quantity,
+    }];
+  if (!requestedItems.length || requestedItems.length > MAX_SELLER_QUANTITY) {
+    fail(`Adicione entre 1 e ${MAX_SELLER_QUANTITY} itens à cobrança.`);
+  }
+
+  const items = [];
+  const seenSlots = new Set();
+  let totalQuantity = 0;
+  for (const [index, requested] of requestedItems.entries()) {
+    const eventId = safeText(requested?.eventId, 160, "Evento", { required: true });
+    if (eventId.includes("/")) fail("Evento inválido.");
+    const eventSnapshot = await db.collection("adminEvents").doc(eventId).get();
+    if (!eventSnapshot.exists) fail("Um dos eventos selecionados não foi encontrado.", 404);
+    const event = eventSnapshot.data() || {};
+    if (String(event.status || "") !== "Aberto") {
+      fail(`O evento “${event.name || eventId}” não está disponível para vendas.`);
+    }
+    const unitPriceCents = safeEventPrice(event);
+    const quantity = Number(requested.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_SELLER_QUANTITY) {
+      fail(`A quantidade de cada item deve ser entre 1 e ${MAX_SELLER_QUANTITY}.`);
+    }
+    totalQuantity += quantity;
+    if (totalQuantity > MAX_SELLER_QUANTITY) {
+      fail(`A cobrança pode incluir no máximo ${MAX_SELLER_QUANTITY} vagas no total.`);
+    }
+
+    const date = safeText(requested.date, 10, "Data", { required: true });
+    if (!validDate(date) || date < todayInSaoPaulo()) {
+      fail(`Selecione uma data válida de hoje ou futura para “${event.name || eventId}”.`);
+    }
+    const hour = normalizeHour(requested.hour);
+    const category = eventCategory(event, requested.category);
+    const slotKey = JSON.stringify([eventId, date, hour]);
+    if (seenSlots.has(slotKey)) {
+      fail("O mesmo evento, data e horário aparece mais de uma vez. Ajuste a quantidade desse item.");
+    }
+    seenSlots.add(slotKey);
+
+    items.push({
+      index,
+      eventId,
+      event,
+      eventName: safeText(event.name || "Evento", 200, "Nome do evento", { required: true }),
+      eventType: eventTypeForBooking(event, eventId),
+      category,
+      date,
+      hour,
+      quantity,
+      unitPriceCents,
+      amountCents: unitPriceCents * quantity,
+    });
+  }
+  return { items, totalQuantity };
+}
+
+async function checkSellerBookingItemsAvailability(db, items) {
+  const groups = new Map();
+  for (const [index, item] of items.entries()) {
+    const groupKey = JSON.stringify([item.eventId, item.date, item.quantity]);
+    if (!groups.has(groupKey)) groups.set(groupKey, []);
+    groups.get(groupKey).push({ index, item });
+  }
+
+  const availabilityByItem = new Map();
+  for (const group of groups.values()) {
+    const { item: firstItem } = group[0];
+    for (let offset = 0; offset < group.length; offset += 10) {
+      const chunk = group.slice(offset, offset + 10);
+      const availability = await checkAvailability(db, {
+        date: firstItem.date,
+        eventType: firstItem.eventType,
+        adminEventId: firstItem.eventId,
+        selectedTimes: chunk.map(entry => entry.item.hour),
+        numberOfTeams: firstItem.quantity,
+        teamCandidates: [],
+      });
+      for (const entry of chunk) {
+        const hourKey = String(Number(entry.item.hour.split(":")[0])).padStart(2, "0");
+        if (availability.availabilityByHour?.[hourKey] !== true) {
+          fail(`Não há vagas suficientes em “${entry.item.eventName}” no dia ${entry.item.date}, às ${entry.item.hour}.`);
+        }
+        availabilityByItem.set(entry.index, availability);
+      }
+    }
+  }
+  return availabilityByItem;
+}
+
 async function createPendingRegistrations(db, {
   reference,
   uid,
-  eventId,
-  event,
-  date,
-  hour,
-  quantity,
-  teamNames,
+  items,
+  teamName,
   customerName,
   customerEmail,
   customerPhone,
-  category,
-  availability,
+  availabilityByItem,
 }) {
   const admin = getAdmin();
-  const eventType = eventTypeForBooking(event, eventId);
-  const hourKey = String(Number(hour.split(":")[0])).padStart(2, "0");
-  const firstSlot = Number(availability?.allocation?.maxSlotsByHour?.[hourKey] || 0) + 1;
-  const isModoLiga = String(event?.modo || "").toUpperCase().includes("LIGA")
-    || eventType.toLowerCase().includes("modo-liga");
   const registrations = [];
   const batch = db.batch();
   const collection = db.collection("registrations");
-  for (let index = 0; index < quantity; index += 1) {
-    const slotNumber = firstSlot + index;
-    const registrationRef = collection.doc(`${reference}_${index + 1}`);
-    const teamName = teamNames[index];
-    const registration = {
-      userId: uid,
-      sellerOrderId: reference,
-      sellerUid: uid,
-      leaderName: customerName,
-      customerName,
-      email: customerEmail,
-      phone: customerPhone,
-      teamName,
-      teamLogoUrl: null,
-      teamLogoThumb: null,
-      teamId: null,
-      membrosUids: null,
-      schedule: hour,
-      hour,
-      date,
-      eventType,
-      adminEventId: eventId,
-      eventName: event.name || "Evento",
-      category: category || "",
-      title: `${event.name || "Evento"} — ${hour}`,
-      price: Number(event.preco),
-      slot: slotNumber,
-      slotNumber,
-      slotDisplay: isModoLiga ? `Letra ${String.fromCharCode(64 + slotNumber)}` : `Slot ${slotNumber}`,
-      status: "pending",
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      external_reference: reference,
-      groupLink: null,
-      whatsappLink: null,
-      sellerCreated: true,
-    };
-    batch.create(registrationRef, registration);
-    registrations.push(registrationRef);
+  for (const [itemIndex, item] of items.entries()) {
+    const availability = availabilityByItem.get(itemIndex);
+    const hourKey = String(Number(item.hour.split(":")[0])).padStart(2, "0");
+    const firstSlot = Number(availability?.allocation?.maxSlotsByHour?.[hourKey] || 0) + 1;
+    const isModoLiga = String(item.event?.modo || "").toUpperCase().includes("LIGA")
+      || item.eventType.toLowerCase().includes("modo-liga");
+    for (let seatIndex = 0; seatIndex < item.quantity; seatIndex += 1) {
+      const slotNumber = firstSlot + seatIndex;
+      const registrationId = items.length === 1
+        ? `${reference}_${seatIndex + 1}`
+        : `${reference}_item${String(itemIndex + 1).padStart(2, "0")}_seat${String(seatIndex + 1).padStart(2, "0")}`;
+      const registrationRef = collection.doc(registrationId);
+      const registration = {
+        userId: uid,
+        sellerOrderId: reference,
+        sellerOrderItemIndex: itemIndex,
+        sellerUid: uid,
+        leaderName: customerName,
+        customerName,
+        email: customerEmail,
+        phone: customerPhone,
+        teamName,
+        teamLogoUrl: null,
+        teamLogoThumb: null,
+        teamId: null,
+        membrosUids: null,
+        schedule: item.hour,
+        hour: item.hour,
+        date: item.date,
+        eventType: item.eventType,
+        adminEventId: item.eventId,
+        eventName: item.eventName,
+        category: item.category || "",
+        title: `${item.eventName} — ${item.hour}`,
+        price: item.unitPriceCents / 100,
+        slot: slotNumber,
+        slotNumber,
+        slotDisplay: isModoLiga ? `Letra ${String.fromCharCode(64 + slotNumber)}` : `Slot ${slotNumber}`,
+        status: "pending",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        external_reference: reference,
+        groupLink: null,
+        whatsappLink: null,
+        sellerCreated: true,
+      };
+      batch.create(registrationRef, registration);
+      registrations.push(registrationRef);
+    }
   }
   await batch.commit();
   return registrations;
 }
 
 async function createPixPayment({ amountCents, reference, description, payerEmail }) {
-  const token = process.env.MP_ACCESS_TOKEN;
-  const webhookSecret = process.env.MP_WEBHOOK_SECRET;
-  if (!token || !webhookSecret) fail("A cobrança Pix está temporariamente indisponível.", 503);
+  const { token } = requireMercadoPagoConfig();
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   const response = await fetch("https://api.mercadopago.com/v1/payments", {
     method: "POST",
@@ -283,6 +463,13 @@ async function createPixPayment({ amountCents, reference, description, payerEmai
   const payment = await response.json().catch(() => ({}));
   if (!response.ok || payment?.id == null) {
     console.error("[Seller Central] Mercado Pago recusou a cobrança", response.status, payment?.cause?.[0]?.code || "provider_error");
+    if (response.status === 401) {
+      fail(
+        "O Mercado Pago recusou o token de acesso. Confira o Access Token de teste da aplicação correta; nenhuma cobrança Pix foi criada.",
+        401,
+        "MP_ACCESS_TOKEN_REJECTED",
+      );
+    }
     fail("Não foi possível gerar o Pix agora. Nenhuma confirmação foi registrada.", 502);
   }
   const transaction = payment.point_of_interaction?.transaction_data || {};
@@ -299,6 +486,230 @@ async function createPixPayment({ amountCents, reference, description, payerEmai
 }
 
 async function createSellerOrder(db, uid, body) {
+  if (body.fulfillment === "booking") {
+    return createSellerBookingOrder(db, uid, body);
+  }
+  return createLegacySellerOrder(db, uid, body);
+}
+
+async function createSellerBookingOrder(db, uid, body) {
+  const { user, profile } = await requireSeller(db, uid, { active: true });
+  const admin = getAdmin();
+  const customerName = safeText(body.teamName || body.customerName, 120, "Nome do time", { required: true });
+  const customerEmail = optionalEmail(body.customerEmail);
+  const customerPhone = safeText(body.customerPhone, 40, "Telefone do cliente", { required: true });
+  const { items, totalQuantity } = await normalizeSellerBookingItems(db, body);
+  const orderItems = items.map(({ index, event, eventType, ...item }) => item);
+  const eventId = items[0].eventId;
+  const eventTitle = [...new Set(items.map(item => item.eventName))].join(" + ").slice(0, 240);
+  const teamNames = Array.from({ length: totalQuantity }, () => customerName);
+  const commissionRate = Number(profile.commissionRate ?? 25);
+  if (!Number.isFinite(commissionRate) || commissionRate < 0 || commissionRate > 100) {
+    fail("O percentual de comissão desta conta é inválido.", 503);
+  }
+
+  const reference = orderDocId(uid, body.requestId);
+  const orderRef = db.collection("seller_orders").doc(reference);
+  const currentOrder = await orderRef.get();
+  if (currentOrder.exists && currentOrder.data()?.sellerUid !== uid) {
+    fail("Esta venda não pertence a esta conta.", 403);
+  }
+  const existingOrderData = currentOrder.exists ? currentOrder.data() : null;
+  const selection = candidateItems => candidateItems.map(item => ({
+    eventId: item.eventId,
+    category: item.category || "",
+    date: item.date,
+    hour: item.hour,
+    quantity: Number(item.quantity),
+  }));
+  if (existingOrderData) {
+    const savedItems = Array.isArray(existingOrderData.items) && existingOrderData.items.length
+      ? existingOrderData.items
+      : [{
+        eventId: existingOrderData.eventId,
+        category: existingOrderData.category,
+        date: existingOrderData.date,
+        hour: existingOrderData.hour,
+        quantity: existingOrderData.quantity,
+      }];
+    if (existingOrderData.fulfillment !== "booking"
+      || JSON.stringify(selection(savedItems)) !== JSON.stringify(selection(items))
+      || existingOrderData.customerName !== customerName
+      || existingOrderData.customerEmail !== customerEmail
+      || existingOrderData.customerPhone !== customerPhone
+      || JSON.stringify(existingOrderData.teamNames || []) !== JSON.stringify(teamNames)) {
+      fail("Esta referência já está vinculada a outra venda.", 409);
+    }
+  }
+  if (existingOrderData?.paymentStatus !== "paid" && !(existingOrderData?.paymentId && existingOrderData?.qrCode)) {
+    requireMercadoPagoConfig();
+  }
+
+  let registrations = [];
+  if (!existingOrderData) {
+    const availabilityByItem = await checkSellerBookingItemsAvailability(db, items);
+    await orderRef.create({
+      sellerUid: uid,
+      sellerEmail: String(user.email || "").toLowerCase(),
+      sellerName: user.displayName || user.email || "",
+      eventId,
+      eventName: eventTitle,
+      category: items.length === 1 ? items[0].category : "",
+      items: orderItems,
+      fulfillment: "booking",
+      customerName,
+      customerEmail,
+      customerPhone,
+      teamNames,
+      quantity: totalQuantity,
+      itemCount: items.length,
+      unitPriceCents: items.length === 1 ? items[0].unitPriceCents : null,
+      amountCents: orderItems.reduce((sum, item) => sum + item.amountCents, 0),
+      commissionRate,
+      paymentStatus: "creating",
+      commissionStatus: "none",
+      date: items.length === 1 ? items[0].date : null,
+      hour: items.length === 1 ? items[0].hour : null,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    registrations = await createPendingRegistrations(db, {
+      reference,
+      uid,
+      items,
+      teamName: customerName,
+      customerName,
+      customerEmail,
+      customerPhone,
+      availabilityByItem,
+    });
+  } else {
+    const existingRegistrations = await db.collection("registrations")
+      .where("external_reference", "==", reference).get();
+    registrations = existingRegistrations.docs.map(document => document.ref);
+    if (!registrations.length) {
+      const availabilityByItem = await checkSellerBookingItemsAvailability(db, items);
+      registrations = await createPendingRegistrations(db, {
+        reference,
+        uid,
+        items,
+        teamName: customerName,
+        customerName,
+        customerEmail,
+        customerPhone,
+        availabilityByItem,
+      });
+    }
+  }
+  if (registrations.length !== totalQuantity) {
+    fail("As vagas deste pedido estão incompletas. Não foi gerada uma nova cobrança; fale com a organização.", 409);
+  }
+
+  const prepared = await preparePurchase(uid, { external_reference: reference }, "mercadopago");
+  const checkout = prepared.checkout;
+  const registrationSnapshot = await db.collection("registrations")
+    .where("external_reference", "==", reference).get();
+  const sourceAmounts = new Map((checkout.sourcePaths || []).map((sourcePath, index) => [
+    sourcePath,
+    Number(checkout.sourceAmountCents?.[index]) || 0,
+  ]));
+  const itemTotals = Array(items.length).fill(0);
+  for (const registrationDoc of registrationSnapshot.docs) {
+    const registration = registrationDoc.data() || {};
+    const itemIndex = Number(registration.sellerOrderItemIndex) || 0;
+    const path = registrationDoc.ref.path;
+    if (Number.isInteger(itemIndex) && itemIndex >= 0 && itemIndex < itemTotals.length && sourceAmounts.has(path)) {
+      itemTotals[itemIndex] += sourceAmounts.get(path);
+    }
+  }
+  const pricedItems = items.map((item, index) => {
+    const amountCents = itemTotals[index] || item.amountCents;
+    const { index: _index, event, eventType, ...storedItem } = item;
+    return { ...storedItem, amountCents, unitPriceCents: Math.round(amountCents / item.quantity) };
+  });
+  await orderRef.set({
+    registrationIds: registrations.map(ref => ref.id),
+    items: pricedItems,
+    amountCents: checkout.amountCents,
+    quantity: totalQuantity,
+    itemCount: items.length,
+    unitPriceCents: items.length === 1 ? Math.round(checkout.amountCents / totalQuantity) : null,
+    checkoutCreatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  const order = (await orderRef.get()).data() || {};
+  if (order.paymentStatus === "paid") {
+    return {
+      reference,
+      amountCents: order.amountCents,
+      quantity: order.quantity,
+      eventName: order.eventName,
+      items: order.items || [],
+      paymentStatus: "paid",
+    };
+  }
+  if (order.paymentId && order.qrCode) {
+    return {
+      reference,
+      amountCents: order.amountCents,
+      quantity: order.quantity,
+      eventName: order.eventName,
+      items: order.items || [],
+      qrCode: order.qrCode,
+      qrCodeBase64: order.qrCodeBase64 || "",
+      expiresAt: isoDate(order.pixExpiresAt),
+      paymentStatus: order.paymentStatus,
+    };
+  }
+  const amountCents = Number(order.amountCents);
+  if (!Number.isInteger(amountCents) || amountCents < 1) fail("O valor da venda não é válido.", 503);
+  const pix = await createPixPayment({
+    amountCents,
+    reference,
+    description: `${order.eventName || eventTitle} — ${customerName}`,
+    payerEmail: validEmail(user.email || profile.email, "a conta do vendedor"),
+  });
+
+  await db.runTransaction(async transaction => {
+    const paymentOrder = await transaction.get(orderRef);
+    if (!paymentOrder.exists) fail("A ordem da venda não foi encontrada.", 404);
+    const current = paymentOrder.data() || {};
+    if (current.paymentId && String(current.paymentId) !== pix.paymentId) {
+      fail("A ordem já está vinculada a outra cobrança. Fale com a organização.", 409);
+    }
+    const preserveFinalStatus = ["paid", "refunded", "charged_back", ...FAILED_PAYMENT_STATUSES]
+      .includes(current.paymentStatus);
+    transaction.set(orderRef, {
+      paymentId: pix.paymentId,
+      paymentStatus: preserveFinalStatus ? current.paymentStatus : paymentState(pix.status),
+      qrCode: pix.qrCode,
+      qrCodeBase64: pix.qrCodeBase64,
+      pixExpiresAt: pix.expiresAt,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+  await db.collection("purchase_checkouts").doc(reference).set({
+    sellerOrderId: reference,
+    sellerUid: uid,
+    pixPaymentId: pix.paymentId,
+    pixStatus: pix.status,
+    pixExpiresAt: pix.expiresAt,
+  }, { merge: true });
+  const finalOrder = await orderRef.get();
+  return {
+    reference,
+    amountCents,
+    quantity: totalQuantity,
+    eventName: order.eventName || eventTitle,
+    items: order.items || pricedItems,
+    qrCode: pix.qrCode,
+    qrCodeBase64: pix.qrCodeBase64,
+    expiresAt: pix.expiresAt,
+    paymentStatus: finalOrder.data()?.paymentStatus || paymentState(pix.status),
+  };
+}
+
+async function createLegacySellerOrder(db, uid, body) {
+  if (body.fulfillment !== "manual") fail("Escolha como a inscrição será concluída.");
   const { user, profile } = await requireSeller(db, uid, { active: true });
   const admin = getAdmin();
   const eventId = safeText(body.eventId, 160, "Evento", { required: true });
@@ -314,8 +725,8 @@ async function createSellerOrder(db, uid, body) {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_SELLER_QUANTITY) {
     fail(`A quantidade deve ser entre 1 e ${MAX_SELLER_QUANTITY}.`);
   }
-  const customerName = safeText(body.customerName, 120, "Nome do cliente", { required: true });
-  const customerEmail = validEmail(body.customerEmail);
+  const customerName = safeText(body.teamName || body.customerName, 120, "Nome do time", { required: true });
+  const customerEmail = optionalEmail(body.customerEmail);
   const customerPhone = safeText(body.customerPhone, 40, "Telefone do cliente", { required: true });
   const bookingMode = body.fulfillment === "booking";
   if (!bookingMode && body.fulfillment !== "manual") fail("Escolha como a inscrição será concluída.");
@@ -330,9 +741,7 @@ async function createSellerOrder(db, uid, body) {
 
   const eventTitle = safeText(event.name || "Evento", 200, "Nome do evento", { required: true });
   const category = eventCategory(event, body.category);
-  const teamNames = Array.isArray(body.teamNames)
-    ? body.teamNames.map((name, index) => safeText(name, 100, `Nome da vaga ${index + 1}`, { required: true }))
-    : [];
+  const teamNames = bookingMode ? Array.from({ length: quantity }, () => customerName) : [];
   const existingOrderData = currentOrder.exists ? currentOrder.data() : null;
   if (existingOrderData && (
     existingOrderData.fulfillment !== body.fulfillment
@@ -346,13 +755,9 @@ async function createSellerOrder(db, uid, body) {
   )) {
     fail("Esta referência já está vinculada a outra venda.", 409);
   }
-  if (bookingMode && teamNames.length !== quantity) {
-    fail("Informe um nome de jogador ou equipe para cada vaga.");
+  if (existingOrderData?.paymentStatus !== "paid" && !(existingOrderData?.paymentId && existingOrderData?.qrCode)) {
+    requireMercadoPagoConfig();
   }
-  if (new Set(teamNames.map(name => name.toLocaleLowerCase("pt-BR"))).size !== teamNames.length) {
-    fail("Use nomes diferentes para cada vaga.");
-  }
-
   let date = null;
   let hour = null;
   let registrations = [];
@@ -490,7 +895,7 @@ async function createSellerOrder(db, uid, body) {
     amountCents,
     reference,
     description: `${eventTitle} — ${customerName}`,
-    payerEmail: customerEmail,
+    payerEmail: validEmail(user.email || profile.email, "a conta do vendedor"),
   });
 
   await db.runTransaction(async transaction => {
@@ -535,7 +940,7 @@ async function createSellerOrder(db, uid, body) {
 
 async function sellerDashboard(db, uid) {
   await requireSeller(db, uid);
-  const [profile, wallet, orders, commissions, withdrawals, ledger] = await Promise.all([
+  let [profile, wallet, orders, commissions, withdrawals, ledger] = await Promise.all([
     db.collection("seller_profiles").doc(uid).get(),
     db.collection("seller_wallets").doc(uid).get(),
     db.collection("seller_orders").where("sellerUid", "==", uid).get(),
@@ -543,6 +948,18 @@ async function sellerDashboard(db, uid) {
     db.collection("seller_withdrawals").where("sellerUid", "==", uid).get(),
     db.collection("seller_ledger").where("sellerUid", "==", uid).get(),
   ]);
+  const legacyPendingCommissions = commissions.docs
+    .filter(commission => commission.data()?.status === "pending");
+  if (legacyPendingCommissions.length) {
+    for (const commission of legacyPendingCommissions) {
+      await releaseCommission(db, uid, commission.id);
+    }
+    [wallet, commissions, ledger] = await Promise.all([
+      db.collection("seller_wallets").doc(uid).get(),
+      db.collection("seller_commissions").where("sellerUid", "==", uid).get(),
+      db.collection("seller_ledger").where("sellerUid", "==", uid).get(),
+    ]);
+  }
   return {
     profile: profile.exists ? serialize(profile.data()) : { active: false, commissionRate: 25 },
     wallet: wallet.exists ? serialize(wallet.data()) : {
@@ -637,6 +1054,7 @@ async function requestWithdrawal(db, uid, body) {
   const { profile } = await requireSeller(db, uid);
   const amountCents = toCents(body.amount);
   if (!Number.isInteger(amountCents) || amountCents <= 0) fail("Informe um valor de saque válido.");
+  if (amountCents < MIN_WITHDRAWAL_CENTS) fail("O saque mínimo é de R$ 30,00.", 409);
   const pixKey = safeText(body.pixKey || profile.pixKey, 140, "Chave Pix", { required: true });
   const admin = getAdmin();
   const walletRef = db.collection("seller_wallets").doc(uid);
@@ -702,8 +1120,9 @@ async function requestWithdrawal(db, uid, body) {
   return { status: "requested", withdrawalId: withdrawalRef.id };
 }
 
-async function releaseCommission(db, actorUid, commissionId) {
-  await requireSellerAdmin(db, actorUid);
+async function releaseCommission(db, sellerUid, commissionId) {
+  // Internal migration helper; sellerDashboard authenticates the caller and this
+  // transaction verifies that the commission belongs to that same seller.
   const ref = db.collection("seller_commissions").doc(safeText(commissionId, 200, "Comissão", { required: true }));
   const admin = getAdmin();
   const ledgerRef = db.collection("seller_ledger").doc(`commission_released_${ref.id}`);
@@ -711,7 +1130,11 @@ async function releaseCommission(db, actorUid, commissionId) {
     const commissionSnapshot = await transaction.get(ref);
     if (!commissionSnapshot.exists) fail("Comissão não encontrada.", 404);
     const commission = commissionSnapshot.data();
-    if (commission.status !== "pending") fail("Esta comissão já foi processada.", 409);
+    if (commission.sellerUid !== sellerUid) fail("Esta comissão não pertence a esta conta.", 403);
+    if (commission.status !== "pending") {
+      if (commission.status === "available") return { status: "already_available" };
+      fail("Esta comissão já foi processada.", 409);
+    }
     const walletRef = db.collection("seller_wallets").doc(commission.sellerUid);
     const walletSnapshot = await transaction.get(walletRef);
     const wallet = walletSnapshot.exists ? walletSnapshot.data() : {};
@@ -723,7 +1146,7 @@ async function releaseCommission(db, actorUid, commissionId) {
       debtRepaidCents: debtRepaymentCents,
       releasedCents,
       releasedAt: admin.firestore.FieldValue.serverTimestamp(),
-      releasedBy: actorUid,
+      releasedBy: sellerUid,
     });
     transaction.set(walletRef, {
       pendingCents: Math.max(0, (Number(wallet.pendingCents) || 0) - amountCents),
@@ -738,7 +1161,7 @@ async function releaseCommission(db, actorUid, commissionId) {
       type: "commission_released",
       description: debtRepaymentCents
         ? `Comissão liberada; R$ ${(debtRepaymentCents / 100).toFixed(2)} compensados em estornos`
-        : "Comissão liberada para saque",
+        : "Comissão disponibilizada automaticamente para saque",
       debitCents: amountCents,
       creditCents: amountCents,
       reference: ref.id,
@@ -749,7 +1172,7 @@ async function releaseCommission(db, actorUid, commissionId) {
         refundDebtCents: (Number(wallet.refundDebtCents) || 0) - debtRepaymentCents,
       }),
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      actorUid,
+      actorUid: sellerUid,
     });
     const auditRef = db.collection("seller_audit_logs").doc(`release_${ref.id}`);
     transaction.create(auditRef, {
@@ -759,7 +1182,7 @@ async function releaseCommission(db, actorUid, commissionId) {
       amountCents,
       debtRepaidCents: debtRepaymentCents,
       releasedCents,
-      actorUid,
+      actorUid: sellerUid,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   });
@@ -1048,6 +1471,11 @@ async function settleSellerPayment(db, payment) {
         });
       }
       if (commissionCents > 0) {
+        const pendingCents = Number(wallet.pendingCents) || 0;
+        const availableCents = Number(wallet.availableCents) || 0;
+        const refundDebtCents = Number(wallet.refundDebtCents) || 0;
+        const debtRepaymentCents = Math.min(refundDebtCents, commissionCents);
+        const releasedCents = commissionCents - debtRepaymentCents;
         transaction.create(commissionRef, {
           sellerUid: freshOrder.sellerUid,
           orderId: reference,
@@ -1058,29 +1486,35 @@ async function settleSellerPayment(db, payment) {
           baseAmountCents: effectiveCents,
           rate,
           amountCents: commissionCents,
-          status: refundedCents >= expectedCents ? "reversed" : "pending",
+          status: refundedCents >= expectedCents ? "reversed" : "available",
+          debtRepaidCents: debtRepaymentCents,
+          releasedCents,
+          releasedAt: admin.firestore.FieldValue.serverTimestamp(),
+          releasedBy: "mercado_pago",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         if (refundedCents < expectedCents) {
           transaction.set(walletRef, {
-            pendingCents: (Number(wallet.pendingCents) || 0) + commissionCents,
-            availableCents: Number(wallet.availableCents) || 0,
+            pendingCents,
+            availableCents: availableCents + releasedCents,
             processingCents: Number(wallet.processingCents) || 0,
             paidCents: Number(wallet.paidCents) || 0,
-            refundDebtCents: Number(wallet.refundDebtCents) || 0,
+            refundDebtCents: refundDebtCents - debtRepaymentCents,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           }, { merge: true });
           transaction.create(saleLedgerRef, {
             sellerUid: freshOrder.sellerUid,
-            type: "commission_pending",
-            description: `Comissão pendente — ${freshOrder.eventName}`,
+            type: "commission_available",
+            description: debtRepaymentCents
+              ? `Comissão disponível; R$ ${(debtRepaymentCents / 100).toFixed(2)} compensados em estornos`
+              : `Comissão disponível para saque — ${freshOrder.eventName}`,
             debitCents: 0,
             creditCents: commissionCents,
             balanceAfterCents: walletBalanceCents({
-              pendingCents: (Number(wallet.pendingCents) || 0) + commissionCents,
-              availableCents: wallet.availableCents,
+              pendingCents,
+              availableCents: availableCents + releasedCents,
               processingCents: wallet.processingCents,
-              refundDebtCents: wallet.refundDebtCents,
+              refundDebtCents: refundDebtCents - debtRepaymentCents,
             }),
             reference,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1209,6 +1643,8 @@ async function sellerCentralAction(db, uid, body) {
   switch (action) {
     case "seller-dashboard":
       return sellerDashboard(db, uid);
+    case "seller-available-hours":
+      return sellerAvailableHours(db, uid, body);
     case "create-order":
       return createSellerOrder(db, uid, body);
     case "request-withdrawal":
@@ -1217,8 +1653,6 @@ async function sellerCentralAction(db, uid, body) {
       return adminDashboard(db, uid);
     case "admin-configure-seller":
       return configureSeller(db, uid, body);
-    case "admin-release-commission":
-      return releaseCommission(db, uid, body.commissionId);
     case "admin-update-withdrawal":
       return updateWithdrawal(db, uid, body);
     case "admin-complete-manual-enrollment":
@@ -1240,7 +1674,9 @@ async function handler(event) {
     const status = Number(error.statusCode) || 503;
     if (status >= 500) console.error("[Seller Central] Request failed", error.code || error.name || "server_error");
     return jsonResponse(status, {
-      error: status >= 500 ? "A Central de Vendedores está temporariamente indisponível." : error.message,
+      error: error.code === "PIX_CONFIG_MISSING"
+        ? error.message
+        : status >= 500 ? "A Central de Vendedores está temporariamente indisponível." : error.message,
     });
   }
 }

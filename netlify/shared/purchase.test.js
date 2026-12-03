@@ -75,7 +75,14 @@ let currentBucket;
 const firestore = () => currentDb;
 firestore.FieldValue = { serverTimestamp: () => 1234 };
 firebase.getAdmin = () => ({ firestore, storage: () => currentBucket });
-const { preparePurchase, completePurchase, payPurchaseWithTokens, eventPrice, safeBackUrl, assertCanConfirm } = require("./purchase");
+const {
+  preparePurchase,
+  completePurchase,
+  payPurchaseWithTokens,
+  eventPrice,
+  safeBackUrl,
+  assertCanConfirm,
+} = require("./purchase");
 const { handler: webhook } = require("../functions/mp-webhook");
 const crypto = require("node:crypto");
 

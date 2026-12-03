@@ -534,6 +534,65 @@ test("Modo Liga midnight slot still respects manual admin locks", async () => {
   assert.match(result.message, /bloqueado pelo administrador/);
 });
 
+test("legacy event_type lock fields stay scoped and recognize Modo Liga aliases", async () => {
+  const config = { "adminEvents/modo-liga": { eventType: "modo-liga", status: "Aberto", vagas: 15 } };
+  const unrelatedLocks = database({
+    ...config,
+    "event_hour_locks/other-event": { event_type: "treino-freitas", hour: "00:00", locked: true },
+    "schedule_overrides/other-event": {
+      date: saturdayMidnightLiga.date, event_type: "semanal-freitas", hour: "00:00", locked: true,
+    },
+  });
+  assert.equal((await checkAvailability(unrelatedLocks, saturdayMidnightLiga)).available, true);
+
+  for (const lock of [
+    { "event_hour_locks/legacy-liga": { event_type: "liga", hour: "00:00", locked: true } },
+    { "schedule_overrides/legacy-liga": {
+      date: saturdayMidnightLiga.date, event_type: "modo-liga", hour: "00:00", locked: true,
+    } },
+  ]) {
+    const result = await checkAvailability(database({ ...config, ...lock }), saturdayMidnightLiga);
+    assert.equal(result.available, false);
+    assert.match(result.message, /bloqueado pelo administrador/);
+  }
+});
+
+test("dynamic-event locks stay scoped to the selected event ID", async () => {
+  const eventId = "Season7Document";
+  const eventType = "modo-liga";
+  const date = "2026-12-05";
+  const request = {
+    date,
+    eventType,
+    adminEventId: eventId,
+    selectedTimes: ["19h"],
+    numberOfTeams: 1,
+  };
+  const config = {
+    [`adminEvents/${eventId}`]: {
+      name: "Camp Season 7", eventType, status: "Aberto", vagas: 15,
+    },
+  };
+  const locks = [
+    { "event_hour_locks/season7": { eventType: eventId, hour: "19h", locked: true } },
+    { "schedule_overrides/season7": { date, event_type: eventId, hour: "19h", locked: true } },
+    { [`event_global_locks/${eventId}`]: { locked: true } },
+  ];
+  for (const lock of locks) {
+    const result = await checkAvailability(database({ ...config, ...lock }), request);
+    assert.equal(result.available, false, JSON.stringify(lock));
+  }
+  const unrelated = await checkAvailability(database({
+    ...config,
+    "event_hour_locks/other": { eventType: "AnotherModoLigaEvent", hour: "19h", locked: true },
+    "schedule_overrides/other": {
+      date, eventType: "AnotherModoLigaEvent", hour: "19h", locked: true,
+    },
+    "event_global_locks/AnotherModoLigaEvent": { locked: true },
+  }), request);
+  assert.equal(unrelated.available, true);
+});
+
 test("midnight locks stored as numeric zero are interpreted as 00:00", async () => {
   const lockedEventHour = await checkAvailability(database({
     "adminEvents/modo-liga": { eventType: "modo-liga", status: "Aberto", vagas: 15 },
