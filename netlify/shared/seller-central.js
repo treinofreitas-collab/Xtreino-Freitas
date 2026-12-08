@@ -3,6 +3,15 @@ const { getAdmin, verifyFirebaseUser } = require("./firebase-admin");
 const { checkAvailability } = require("./availability");
 const { preparePurchase, siteBaseUrl } = require("./purchase");
 const { jsonResponse, parseJsonBody } = require("./token-purchase");
+const {
+  CAMP_SEASON_7_START_DATE,
+  bookingExpiry,
+  isCampSeason7,
+  linkKey,
+  normalizeEventType,
+  normalizeSchedule,
+  safeUrl,
+} = require("./event-access");
 
 const SELLER_ROLES = new Set(["vendedor"]);
 const ADMIN_ROLES = new Set(["ceo", "gerente"]);
@@ -972,6 +981,134 @@ async function sellerDashboard(db, uid) {
   };
 }
 
+async function sellerOrderAccess(db, uid, requestedOrderId) {
+  await requireSeller(db, uid, { active: true });
+  const reference = safeText(requestedOrderId, 160, "Venda", { required: true });
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(reference)) fail("Venda inválida.");
+
+  const orderSnapshot = await db.collection("seller_orders").doc(reference).get();
+  if (!orderSnapshot.exists) fail("Venda não encontrada.", 404);
+  const order = orderSnapshot.data() || {};
+  if (order.sellerUid !== uid) fail("Esta venda não pertence a esta conta.", 403);
+  if (order.paymentStatus !== "paid") {
+    fail("O link será liberado depois que o pagamento for aprovado.", 409);
+  }
+  if (order.fulfillment !== "booking") {
+    fail("Esta venda não possui uma reserva de evento com link de sala.", 409);
+  }
+
+  const items = Array.isArray(order.items) && order.items.length
+    ? order.items
+    : [{
+      eventId: order.eventId,
+      eventName: order.eventName,
+      date: order.date,
+      hour: order.hour,
+      quantity: order.quantity,
+    }];
+  if (!items.length || items.length > MAX_SELLER_QUANTITY) fail("Os itens desta venda precisam de conferência.", 409);
+
+  const eventSnapshots = new Map();
+  const linkSnapshots = new Map();
+  const access = [];
+  for (const item of items) {
+    const eventId = String(item?.eventId || "").trim();
+    const eventName = String(item?.eventName || order.eventName || "Evento").slice(0, 200);
+    const category = String(item?.category || "").slice(0, 120);
+    const date = String(item?.date || order.date || "");
+    const scheduleValue = String(item?.hour || item?.schedule || order.hour || "");
+    const quantity = Math.max(1, Number(item?.quantity) || 1);
+    const base = { eventId, eventName, category, eventDate: date, schedule: scheduleValue, quantity };
+
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(eventId) || !validDate(date)) {
+      access.push({ ...base, status: "needs_review" });
+      continue;
+    }
+    const expiresAt = bookingExpiry(date);
+    if (!expiresAt) {
+      access.push({ ...base, status: "needs_review" });
+      continue;
+    }
+    if (Date.now() >= Date.parse(expiresAt)) {
+      access.push({ ...base, expiresAt, status: "expired" });
+      continue;
+    }
+
+    if (!eventSnapshots.has(eventId)) {
+      eventSnapshots.set(eventId, db.collection("adminEvents").doc(eventId).get());
+    }
+    const eventSnapshot = await eventSnapshots.get(eventId);
+    if (!eventSnapshot.exists) {
+      access.push({ ...base, expiresAt, status: "not_configured" });
+      continue;
+    }
+    const event = eventSnapshot.data() || {};
+
+    let eventType;
+    let schedule;
+    try {
+      eventType = normalizeEventType(event.eventType || eventId);
+      schedule = normalizeSchedule(scheduleValue);
+    } catch {
+      access.push({ ...base, expiresAt, status: "not_configured" });
+      continue;
+    }
+
+    const dateScoped = item.eventLinkDateScoped === true
+      || isCampSeason7(eventName)
+      || isCampSeason7(event.name);
+    if (dateScoped && date < CAMP_SEASON_7_START_DATE) {
+      access.push({ ...base, expiresAt, status: "not_configured" });
+      continue;
+    }
+    const id = dateScoped
+      ? linkKey(eventType, schedule, date, eventId)
+      : linkKey(eventType, schedule);
+    if (!linkSnapshots.has(id)) {
+      linkSnapshots.set(id, db.collection("event_access_links").doc(id).get());
+    }
+    const linkSnapshot = await linkSnapshots.get(id);
+    if (!linkSnapshot.exists) {
+      access.push({ ...base, expiresAt, status: "not_configured" });
+      continue;
+    }
+    const configuration = linkSnapshot.data() || {};
+    if (configuration.active !== true) {
+      access.push({ ...base, expiresAt, status: "inactive" });
+      continue;
+    }
+    access.push({
+      ...base,
+      eventType,
+      schedule,
+      expiresAt,
+      label: configuration.label || event.name || eventName,
+      status: "available",
+      url: safeUrl(configuration.url),
+    });
+  }
+
+  return { orderId: reference, access };
+}
+
+async function sellerOrderStatuses(db, uid, requestedOrderIds) {
+  await requireSeller(db, uid, { active: true });
+  if (!Array.isArray(requestedOrderIds) || requestedOrderIds.length > 50) {
+    fail("Informe até 50 vendas para atualizar.");
+  }
+  const orderIds = [...new Set(requestedOrderIds.map(value => String(value || "").trim()))];
+  if (orderIds.some(id => !/^[A-Za-z0-9_-]{1,160}$/.test(id))) fail("Venda inválida.");
+  const snapshots = await Promise.all(orderIds.map(id => db.collection("seller_orders").doc(id).get()));
+  const orders = snapshots.flatMap((snapshot, index) => {
+    if (!snapshot.exists) return [];
+    const order = snapshot.data() || {};
+    return order.sellerUid === uid
+      ? [{ id: orderIds[index], paymentStatus: String(order.paymentStatus || "pending") }]
+      : [];
+  });
+  return { orders };
+}
+
 async function adminDashboard(db, uid) {
   await requireSellerAdmin(db, uid);
   const [usersSnapshot, profilesSnapshot, ordersSnapshot, commissionsSnapshot, withdrawalsSnapshot, walletsSnapshot] = await Promise.all([
@@ -1643,6 +1780,10 @@ async function sellerCentralAction(db, uid, body) {
   switch (action) {
     case "seller-dashboard":
       return sellerDashboard(db, uid);
+    case "seller-order-access":
+      return sellerOrderAccess(db, uid, body.orderId);
+    case "seller-order-statuses":
+      return sellerOrderStatuses(db, uid, body.orderIds);
     case "seller-available-hours":
       return sellerAvailableHours(db, uid, body);
     case "create-order":

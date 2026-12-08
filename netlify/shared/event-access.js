@@ -250,4 +250,13 @@ function createEventAccessHandler({ getAdmin, verifyFirebaseUser, now = Date.now
   };
 }
 
-module.exports = { createEventAccessHandler, normalizeEventType, normalizeSchedule, linkKey, safeUrl, bookingExpiry };
+module.exports = {
+  CAMP_SEASON_7_START_DATE,
+  bookingExpiry,
+  createEventAccessHandler,
+  isCampSeason7,
+  linkKey,
+  normalizeEventType,
+  normalizeSchedule,
+  safeUrl,
+};

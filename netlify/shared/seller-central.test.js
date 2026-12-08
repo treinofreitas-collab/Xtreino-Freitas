@@ -156,6 +156,125 @@ test("seller dashboard avoids composite indexes, sorts sales newest first, and b
   );
 });
 
+test("seller access links require an active seller and an approved booking order", async () => {
+  const orderId = "seller_vendorA_123456789012";
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    [`seller_orders/${orderId}`]: {
+      sellerUid: "vendor-a",
+      paymentStatus: "paid",
+      fulfillment: "booking",
+      items: [{
+        eventId: "event-liga",
+        eventName: "Treino Modo Liga",
+        date: "2099-11-11",
+        hour: "19:00",
+        quantity: 2,
+      }],
+    },
+    "adminEvents/event-liga": { name: "Treino Modo Liga", eventType: "modo-liga" },
+    "event_access_links/modo-liga__19h": {
+      eventType: "modo-liga", schedule: "19h", url: "https://example.test/liga19", active: true,
+    },
+    "seller_orders/seller_vendorA_pending123456": {
+      sellerUid: "vendor-a",
+      paymentStatus: "pending",
+      fulfillment: "booking",
+      items: [{ eventId: "event-liga", eventName: "Treino Modo Liga", date: "2099-11-11", hour: "19:00", quantity: 1 }],
+    },
+    "seller_orders/seller_vendorB_paid123456": {
+      sellerUid: "vendor-b",
+      paymentStatus: "paid",
+      fulfillment: "booking",
+      items: [{ eventId: "event-liga", eventName: "Treino Modo Liga", date: "2099-11-11", hour: "19:00", quantity: 1 }],
+    },
+  });
+
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-order-access", orderId,
+  });
+  assert.equal(result.access.length, 1);
+  assert.equal(result.access[0].status, "available");
+  assert.equal(result.access[0].url, "https://example.test/liga19");
+  assert.equal(result.access[0].quantity, 2);
+
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-order-access", orderId: "seller_vendorA_pending123456",
+    }),
+    error => error.statusCode === 409 && /pagamento.*aprovado/i.test(error.message),
+  );
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-order-access", orderId: "seller_vendorB_paid123456",
+    }),
+    error => error.statusCode === 403,
+  );
+
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor" },
+    "seller_profiles/vendor-a": { active: false },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-order-access", orderId,
+    }),
+    error => error.statusCode === 403,
+  );
+});
+
+test("date-specific seller links use the purchased Season 7 date and hour", async () => {
+  const orderId = "seller_vendorA_season712345";
+  const date = "2099-11-15";
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    [`seller_orders/${orderId}`]: {
+      sellerUid: "vendor-a",
+      paymentStatus: "paid",
+      fulfillment: "booking",
+      items: [{
+        eventId: "season-7-event",
+        eventName: "Camp Season 7",
+        date,
+        hour: "19:00",
+        quantity: 1,
+      }],
+    },
+    "adminEvents/season-7-event": { name: "Camp Season 7", eventType: "camp-freitas" },
+    [`event_access_links/camp-freitas__season-7-event__${date}__19h`]: {
+      eventType: "camp-freitas", schedule: "19h", date, eventId: "season-7-event",
+      url: "https://example.test/season7", active: true,
+    },
+  });
+
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-order-access", orderId,
+  });
+  assert.equal(result.access[0].status, "available");
+  assert.equal(result.access[0].url, "https://example.test/season7");
+  assert.equal(result.access[0].eventDate, date);
+});
+
+test("seller payment refresh returns only the requesting seller's order statuses", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    "seller_orders/seller_vendorA_pending123456": { sellerUid: "vendor-a", paymentStatus: "pending" },
+    "seller_orders/legacy-order-1234": { sellerUid: "vendor-a", paymentStatus: "paid" },
+    "seller_orders/seller_vendorB_paid123456": { sellerUid: "vendor-b", paymentStatus: "paid" },
+  });
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-order-statuses",
+    orderIds: ["seller_vendorA_pending123456", "legacy-order-1234", "seller_vendorB_paid123456"],
+  });
+  assert.deepEqual(result.orders, [
+    { id: "seller_vendorA_pending123456", paymentStatus: "pending" },
+    { id: "legacy-order-1234", paymentStatus: "paid" },
+  ]);
+});
+
 test("manual seller order uses server identity and the trusted event price", async () => {
   database = makeDatabase({
     "users/vendor-a": { role: "Vendedor", email: "a@example.com", displayName: "Vendedor A" },

@@ -15433,6 +15433,7 @@ window.onEvtEntradaChange = onEvtEntradaChange;
 
 // ========== CENTRAL DE VENDEDORES ==========
 let sellerCentralState = { mode: '', self: null, admin: null, events: [], availabilityRequestId: 0 };
+let sellerPaymentStatusTimer = null;
 
 function sellerCentralEscape(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -15576,6 +15577,74 @@ function sellerOrderItemsText(order) {
         `${item.quantity} ${item.quantity === 1 ? 'vaga' : 'vagas'}`,
         sellerCentralMoney(item.amountCents),
     ].filter(Boolean).join(' · ')).join(' | ');
+}
+
+function scheduleSellerPaymentStatusRefresh() {
+    clearTimeout(sellerPaymentStatusTimer);
+    sellerPaymentStatusTimer = null;
+    const data = sellerCentralState.self;
+    const pendingOrders = (data?.orders || [])
+        .filter(order => ['pending', 'creating'].includes(order.paymentStatus))
+        .slice(0, 50);
+    const section = document.getElementById('sectionSellerCentral');
+    if (sellerCentralState.mode !== 'seller'
+        || data?.profile?.active !== true
+        || !pendingOrders.length
+        || !section
+        || section.classList.contains('hidden')
+        || section.style.display === 'none') return;
+
+    sellerPaymentStatusTimer = setTimeout(async () => {
+        sellerPaymentStatusTimer = null;
+        if (document.hidden) {
+            scheduleSellerPaymentStatusRefresh();
+            return;
+        }
+        try {
+            const result = await sellerCentralRequest('seller-order-statuses', {
+                orderIds: pendingOrders.map(order => order.id),
+            });
+            const statuses = new Map((result.orders || []).map(order => [order.id, order.paymentStatus]));
+            const changed = pendingOrders.some(order => {
+                const status = statuses.get(order.id);
+                return status && status !== order.paymentStatus;
+            });
+            if (changed) {
+                await loadSellerCentral();
+                return;
+            }
+        } catch (error) {
+            if (String(error?.message || '').includes('ainda não está ativo')) return;
+        }
+        scheduleSellerPaymentStatusRefresh();
+    }, 15000);
+}
+
+function sellerAccessDateLabel(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return String(value || '—');
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(year, month - 1, day, 12).toLocaleDateString('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+    });
+}
+
+async function copySellerText(value) {
+    if (navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(value);
+            return;
+        } catch (_) {}
+    }
+    const field = document.createElement('textarea');
+    field.value = value;
+    field.setAttribute('readonly', '');
+    field.style.position = 'fixed';
+    field.style.opacity = '0';
+    document.body.appendChild(field);
+    field.select();
+    const copied = document.execCommand?.('copy');
+    field.remove();
+    if (!copied) throw new Error('Não foi possível copiar. Tente atualizar a página e novamente.');
 }
 
 function splitSellerOrderCents(totalCents, weights) {
@@ -16025,11 +16094,27 @@ function renderSellerSelfPanel() {
         });
     const ordersBody = document.getElementById('sellerOrdersTableBody');
     if (ordersBody) {
+        if (!ordersBody.dataset.copyAccessBound) {
+            ordersBody.dataset.copyAccessBound = 'true';
+            ordersBody.addEventListener('click', event => {
+                const button = event.target.closest('[data-copy-seller-order-access]');
+                if (button && !button.disabled) {
+                    void window.copySellerOrderAccess(button.dataset.copySellerOrderAccess, button);
+                }
+            });
+        }
         ordersBody.innerHTML = visibleOrders.length ? visibleOrders.map(order => {
             const commission = commissionByOrder.get(order.id);
             const pixAction = ['pending', 'creating'].includes(order.paymentStatus) && order.qrCode
                 ? `<button type="button" class="mt-1 rounded bg-emerald-100 px-2 py-1 text-emerald-800" onclick="openSellerOrderPix('${sellerCentralEscape(order.id)}')">Ver Pix</button>`
                 : '';
+            const accessAction = order.fulfillment !== 'booking'
+                ? '—'
+                : order.paymentStatus === 'paid'
+                    ? `<button type="button" data-copy-seller-order-access="${sellerCentralEscape(order.id)}" class="rounded bg-blue-50 px-2 py-1 font-semibold text-blue-700 hover:bg-blue-100">Copiar link ID/senha</button>`
+                    : ['pending', 'creating'].includes(order.paymentStatus)
+                        ? '<span class="text-amber-700" title="O link aparece após a confirmação do pagamento.">Libera após aprovação</span>'
+                        : '<span class="text-gray-400">Indisponível</span>';
             return `<tr class="border-b border-gray-100">
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
@@ -16037,9 +16122,11 @@ function renderSellerSelfPanel() {
                 <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}${pixAction}</td>
                 <td class="py-2 px-2">${commission ? `${sellerCentralMoney(commission.amountCents)} · ${sellerCentralEscape(sellerCentralLabel(commission.status))}` : '—'}</td>
+                <td class="py-2 px-2">${accessAction}</td>
             </tr>`;
-        }).join('') : '<tr><td colspan="6" class="py-5 text-center text-gray-400">Nenhuma venda encontrada.</td></tr>';
+        }).join('') : '<tr><td colspan="7" class="py-5 text-center text-gray-400">Nenhuma venda encontrada.</td></tr>';
     }
+    scheduleSellerPaymentStatusRefresh();
 
     const ledgerBody = document.getElementById('sellerLedgerTableBody');
     if (ledgerBody) {
@@ -16272,6 +16359,57 @@ window.openSellerOrderPix = function(reference) {
         qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: order.pixExpiresAt,
         paymentStatus: order.paymentStatus,
     });
+};
+
+window.copySellerOrderAccess = async function(orderId, button) {
+    const order = sellerCentralState.self?.orders?.find(item => item.id === orderId);
+    if (!order || order.paymentStatus !== 'paid' || order.fulfillment !== 'booking') {
+        return sellerCentralNotice('O link só pode ser copiado após a aprovação do pagamento.', 'info');
+    }
+    const originalLabel = button?.textContent || 'Copiar link ID/senha';
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Buscando links…';
+    }
+    try {
+        const result = await sellerCentralRequest('seller-order-access', { orderId });
+        const access = Array.isArray(result.access) ? result.access : [];
+        const available = access.filter(item => item.status === 'available' && item.url);
+        if (!available.length) {
+            const messages = {
+                not_configured: 'O link deste evento e horário ainda não foi cadastrado pela organização.',
+                inactive: 'O link deste evento e horário está desativado no momento.',
+                expired: 'O prazo de acesso desta reserva expirou.',
+                needs_review: 'Esta reserva precisa de conferência da organização.',
+            };
+            const blocked = access[0];
+            return sellerCentralNotice(
+                blocked ? `${blocked.eventName || 'Evento'}: ${messages[blocked.status] || 'O link não está disponível.'}`
+                    : 'Nenhum link de sala foi encontrado para esta venda.',
+                'info',
+            );
+        }
+        const text = available.map(item => [
+            `Evento: ${item.eventName || 'Evento'}${item.category ? ` · ${item.category}` : ''}`,
+            `Data: ${sellerAccessDateLabel(item.eventDate)} · Horário: ${item.schedule || '—'}`,
+            `Link de ID e senha: ${item.url}`,
+        ].join('\n')).join('\n\n');
+        await copySellerText(text);
+        const missingCount = access.length - available.length;
+        sellerCentralNotice(
+            missingCount
+                ? `${available.length} link(s) copiado(s). ${missingCount} horário(s) não têm link disponível.`
+                : 'Link(s) de ID e senha copiado(s). Já pode enviar ao cliente.',
+            missingCount ? 'info' : 'success',
+        );
+    } catch (error) {
+        sellerCentralNotice(error.message || 'Não foi possível copiar os links desta venda.', 'error');
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = originalLabel;
+        }
+    }
 };
 
 window.saveSellerCentralProfile = async function(button) {
