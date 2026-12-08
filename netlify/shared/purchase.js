@@ -123,15 +123,40 @@ async function productPrice(db, order) {
   if (product.isActive === false || product.active === false) fail("Produto indisponível.");
   const options = order.productOptions || {};
   let price = Number(product.price);
-  if (id === "imagens") {
+  const category = String(product.category || "").trim().toLowerCase();
+  const isAerialProduct = id === "imagens" || ["aereas", "imagem", "imagens"].includes(category);
+  if (isAerialProduct) {
     const quantity = Number(options.quantity || options.maps?.length || 1);
-    const prices = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
-    if (!prices[quantity]) fail("Quantidade de mapas inválida.", 400);
-    price = prices[quantity];
-  } else if (["imagem", "imagens"].includes(String(product.category).toLowerCase())) {
-    const quantity = Number(options.maps?.length || options.quantity || 1);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) fail("Quantidade inválida.", 400);
-    price = Number(product.priceOptions?.[0]?.price ?? product.price) * quantity;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 5) {
+      fail("Quantidade de mapas inválida.", 400);
+    }
+    const priceOptions = Array.isArray(product.priceOptions)
+      ? product.priceOptions
+        .map(option => ({
+          label: String(option?.label || ""),
+          price: Number(option?.price),
+        }))
+        .filter(option => Number.isFinite(option.price) && option.price >= 0)
+      : [];
+    const planQuantity = label => {
+      const text = String(label || "");
+      const match = text.match(/^\s*(\d+)\b/) || text.match(/\b(\d+)\s*mapas?\b/i);
+      const parsed = match ? Number(match[1]) : 0;
+      return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? parsed : null;
+    };
+    const matchingPlan = priceOptions.find(option => planQuantity(option.label) === quantity);
+    if (matchingPlan) {
+      price = matchingPlan.price;
+    } else if (priceOptions.length) {
+      price = priceOptions[0].price * quantity;
+    } else if (Number.isFinite(price) && price >= 0) {
+      price *= quantity;
+    } else if (id === "imagens") {
+      const legacyPrices = { 1: 2, 2: 4, 3: 5, 4: 6, 5: 7 };
+      price = legacyPrices[quantity];
+    } else {
+      fail("Produto aéreo sem preço válido no catálogo.");
+    }
   }
   const cents = toCents(price);
   if (cents == null || cents <= 0) fail("Produto sem preço válido.");

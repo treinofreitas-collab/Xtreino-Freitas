@@ -152,6 +152,51 @@ test("product checkout rejects forged prices and wrong owners", async () => {
   assert.equal(currentDb.read("users/buyer").tokens, 20);
 });
 
+test("aerial image Pix uses the current catalog price and matching quantity plan", async () => {
+  for (const scenario of [
+    {
+      name: "single map current catalog price",
+      product: { name: "Imagens Aéreas", price: 5.5, category: "aereas" },
+      options: { maps: ["bermuda"], quantity: 1 },
+      shownPrice: 5.5,
+      expectedCents: 550,
+    },
+    {
+      name: "matching two-map price plan",
+      product: {
+        name: "Imagens Aéreas",
+        price: 5.5,
+        category: "aereas",
+        priceOptions: [
+          { label: "1 mapa", price: 5.5 },
+          { label: "2 mapas", price: 10 },
+        ],
+      },
+      options: { maps: ["bermuda", "solara"], quantity: 2 },
+      shownPrice: 10,
+      expectedCents: 1000,
+    },
+  ]) {
+    currentDb = fakeDatabase({
+      "users/buyer": { tokens: 20, role: "Usuario" },
+      "products/imagens": scenario.product,
+      "orders/aerial_order": {
+        userId: "buyer",
+        status: "pending",
+        productId: "imagens",
+        productOptions: scenario.options,
+      },
+    });
+    const prepared = await preparePurchase(
+      "buyer",
+      { external_reference: "digital_aerial_order", unit_price: scenario.shownPrice },
+      "mercadopago",
+    );
+    assert.equal(prepared.checkout.amountCents, scenario.expectedCents, scenario.name);
+    assert.equal(currentDb.read("purchase_checkouts/digital_aerial_order").amountCents, scenario.expectedCents);
+  }
+});
+
 test("one purchase shares catalog/date reads but the next purchase reloads current prices", async () => {
   const reads = [];
   const seed = {

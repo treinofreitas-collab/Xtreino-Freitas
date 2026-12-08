@@ -4768,23 +4768,23 @@ function addProductOptions(productId) {
                             <input id="shirtName" type="text" placeholder="Ex.: FREITAS" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Nome Completo</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Nome Completo <span class="text-red-500">*</span></label>
                             <input id="addrNome" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">CPF</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">CPF <span class="text-red-500">*</span></label>
                             <input id="customerCPF" type="text" placeholder="000.000.000-00" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">CEP</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">CEP <span class="text-red-500">*</span></label>
                             <input id="addrCEP" type="text" placeholder="00000-000" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Endereço</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Endereço <span class="text-red-500">*</span></label>
                             <input id="addrRua" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Número</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Número <span class="text-red-500">*</span></label>
                             <input id="addrNumero" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
@@ -4792,15 +4792,15 @@ function addProductOptions(productId) {
                             <input id="addrComplemento" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Bairro</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Bairro <span class="text-red-500">*</span></label>
                             <input id="addrBairro" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Cidade</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Cidade <span class="text-red-500">*</span></label>
                             <input id="addrCidade" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Estado</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Estado <span class="text-red-500">*</span></label>
                             <input id="addrEstado" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors" />
                         </div>
                     </div>
@@ -4992,7 +4992,7 @@ function addProductOptions(productId) {
                                 <input id="addrRua" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors">
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">Número</label>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">Número <span class="text-red-500">*</span></label>
                                 <input id="addrNumero" type="text" class="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-200 focus:outline-none transition-colors">
                             </div>
                             <div>
@@ -7731,6 +7731,12 @@ async function checkStorePixStatus(externalReference) {
             return 'rejected';
         }
         if (data.status === 'needs_review' || response.status === 409) {
+            clearInterval(_storePixPollInterval);
+            clearInterval(_storePixCountdownInterval);
+            _storePixPollInterval = null;
+            _storePixCountdownInterval = null;
+            document.getElementById('productPixLoading')?.classList.add('hidden');
+            document.getElementById('productPixContent')?.classList.add('hidden');
             setStorePixPaymentUi('review');
             showStorePixNotice(data.message || 'Este pagamento precisa de conferência. Não gere outra cobrança para este pedido.');
             return 'review';
@@ -7883,6 +7889,11 @@ window.payProductWithPix = function() {
 
 async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopago') {
     const isProductPix = paymentMethod === 'pix';
+    const productFormRoot = document.querySelector('#scheduleModal #schedForm')
+        || document.getElementById('scheduleModal')
+        || document;
+    const getProductField = id => productFormRoot.querySelector(`#${id}`)
+        || document.getElementById(id);
     let selectionKey = null;
     let formSnapshot = null;
     if (isProductPix) {
@@ -7952,20 +7963,23 @@ async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopag
             const playerId = document.getElementById('playerId')?.value || '';
             productOptions.playerId = playerId;
         } else if (productId === 'camisa') {
-            const shirtSize = document.getElementById('shirtSize')?.value || 'M';
-            const nameOnShirt = document.getElementById('shirtName')?.value || '';
-            const nome = document.getElementById('addrNome')?.value || '';
-            const cpf = document.getElementById('customerCPF')?.value || '';
-            const cep = document.getElementById('addrCEP')?.value || '';
-            const rua = document.getElementById('addrRua')?.value || '';
-            const numero = document.getElementById('addrNumero')?.value || '';
-            const complemento = document.getElementById('addrComplemento')?.value || '';
-            const bairro = document.getElementById('addrBairro')?.value || '';
-            const cidade = document.getElementById('addrCidade')?.value || '';
-            const estado = document.getElementById('addrEstado')?.value || '';
+            const shirtSize = getProductField('shirtSize')?.value || 'M';
+            const nameOnShirt = getProductField('shirtName')?.value || '';
+            const nome = getProductField('addrNome')?.value || '';
+            const cpf = getProductField('customerCPF')?.value || '';
+            const cep = getProductField('addrCEP')?.value || '';
+            const rua = getProductField('addrRua')?.value || '';
+            const numero = getProductField('addrNumero')?.value || '';
+            const complemento = getProductField('addrComplemento')?.value || '';
+            const bairro = getProductField('addrBairro')?.value || '';
+            const cidade = getProductField('addrCidade')?.value || '';
+            const estado = getProductField('addrEstado')?.value || '';
             productOptions.size = shirtSize;
             productOptions.name = nameOnShirt;
-            productOptions.delivery = { nome, cpf, cep, rua, numero, complemento, bairro, cidade, estado };
+            productOptions.delivery = {
+                name: nome, cpf, cep, address: rua, number: numero,
+                complement: complemento, district: bairro, city: cidade, state: estado
+            };
         } else {
             // Produto genérico criado pelo admin — coleta dados conforme categoria
             const prodInfo = window.scheduleConfig?.[productId] || {};
@@ -7992,16 +8006,16 @@ async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopag
                 productOptions.gameContact = document.getElementById('gameContact')?.value?.trim() || '';
             } else if (isFisico) {
                 productOptions.delivery = {
-                    nome: document.getElementById('addrNome')?.value?.trim() || '',
-                    cpf: document.getElementById('customerCPF')?.value?.trim() || '',
-                    cep: document.getElementById('addrCEP')?.value?.trim() || '',
-                    rua: document.getElementById('addrRua')?.value?.trim() || '',
-                    numero: document.getElementById('addrNumero')?.value?.trim() || '',
-                    complemento: document.getElementById('addrComplemento')?.value?.trim() || '',
-                    bairro: document.getElementById('addrBairro')?.value?.trim() || '',
-                    cidade: document.getElementById('addrCidade')?.value?.trim() || '',
-                    estado: document.getElementById('addrEstado')?.value?.trim() || '',
-                    tamanho: document.getElementById('prodTamanho')?.value || ''
+                    name: getProductField('addrNome')?.value?.trim() || '',
+                    cpf: getProductField('customerCPF')?.value?.trim() || '',
+                    cep: getProductField('addrCEP')?.value?.trim() || '',
+                    address: getProductField('addrRua')?.value?.trim() || '',
+                    number: getProductField('addrNumero')?.value?.trim() || '',
+                    complement: getProductField('addrComplemento')?.value?.trim() || '',
+                    district: getProductField('addrBairro')?.value?.trim() || '',
+                    city: getProductField('addrCidade')?.value?.trim() || '',
+                    state: getProductField('addrEstado')?.value?.trim() || '',
+                    size: getProductField('prodTamanho')?.value || ''
                 };
             } else {
                 // Digital
@@ -8045,11 +8059,21 @@ async function handleProductPurchase(productId, cfg, paymentMethod = 'mercadopag
             if (isPhysicalProduct) {
                 const delivery = productOptions.delivery || {};
                 const requiredDelivery = [
-                    delivery.name, delivery.cpf, delivery.cep, delivery.address,
-                    delivery.number, delivery.district, delivery.city, delivery.state,
+                    { label: 'Nome completo', value: delivery.name, fieldId: 'addrNome' },
+                    { label: 'CPF', value: delivery.cpf, fieldId: 'customerCPF' },
+                    { label: 'CEP', value: delivery.cep, fieldId: 'addrCEP' },
+                    { label: 'Endereço', value: delivery.address, fieldId: 'addrRua' },
+                    { label: 'Número', value: delivery.number, fieldId: 'addrNumero' },
+                    { label: 'Bairro', value: delivery.district, fieldId: 'addrBairro' },
+                    { label: 'Cidade', value: delivery.city, fieldId: 'addrCidade' },
+                    { label: 'Estado', value: delivery.state, fieldId: 'addrEstado' },
                 ];
-                if (requiredDelivery.some(value => !String(value || '').trim())) {
-                    alert('Preencha os dados completos de entrega antes de gerar o Pix.');
+                const missingDelivery = requiredDelivery.filter(field => !String(field.value || '').trim());
+                if (missingDelivery.length) {
+                    const firstMissing = getProductField(missingDelivery[0].fieldId);
+                    firstMissing?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                    firstMissing?.focus?.({ preventScroll: true });
+                    alert(`Confira os campos de entrega: ${missingDelivery.map(field => field.label).join(', ')}.`);
                     return;
                 }
             }
