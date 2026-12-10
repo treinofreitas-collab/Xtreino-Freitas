@@ -9,7 +9,7 @@ import {
   parseMatchResultLog,
   matchResultTeamKey,
   resolveMatchResultTeam,
-} from './freefire-matchresult.mjs?v=matchresult-eqp-alias-1';
+} from './freefire-matchresult.mjs?v=xtreino-sales-elite-clean-push-1';
 import {
   SPEC_LOGO_HOURS,
   loadModoLigaSpecLogoCatalog,

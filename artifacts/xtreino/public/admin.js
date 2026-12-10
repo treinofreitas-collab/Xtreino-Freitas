@@ -15433,6 +15433,8 @@ window.onEvtEntradaChange = onEvtEntradaChange;
 
 // ========== CENTRAL DE VENDEDORES ==========
 let sellerCentralState = { mode: '', self: null, admin: null, events: [], availabilityRequestId: 0 };
+let sellerAdminOrdersPage = 1;
+const sellerAdminOrdersPageSize = 25;
 let sellerPaymentStatusTimer = null;
 
 function sellerCentralEscape(value) {
@@ -15566,6 +15568,43 @@ function sellerOrderItemsHtml(order) {
         ].filter(Boolean).join(' · ');
         return `<div>${sellerCentralEscape(item.eventName)}<span class="block text-gray-400">${sellerCentralEscape(details)}</span></div>`;
     }).join('');
+}
+
+function sellerAdminOrderItemsHtml(order) {
+    const items = sellerOrderItems(order);
+    if (!items.length) return '—';
+    const itemCount = items.length;
+    const totalVacancies = items.reduce((sum, item) => sum + item.quantity, 0);
+    const eventNames = [...new Set(items.map(item => item.eventName).filter(Boolean))];
+    const visibleEventNames = eventNames.slice(0, 2);
+    const eventSummary = visibleEventNames.join(' · ') +
+        (eventNames.length > visibleEventNames.length ? ` + ${eventNames.length - visibleEventNames.length} evento(s)` : '');
+    const itemCountLabel = `${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`;
+    const vacancyLabel = `${totalVacancies} ${totalVacancies === 1 ? 'vaga' : 'vagas'}`;
+    const itemRows = items.map(item => {
+        const details = [
+            item.category,
+            item.date,
+            item.hour,
+            `${item.quantity} ${item.quantity === 1 ? 'vaga' : 'vagas'}`,
+        ].filter(Boolean).join(' · ');
+        return `<li class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-t border-gray-100 py-2">
+            <span class="min-w-0"><strong class="block font-semibold text-gray-700">${sellerCentralEscape(item.eventName)}</strong><span class="text-gray-500">${sellerCentralEscape(details)}</span></span>
+            <span class="whitespace-nowrap font-semibold text-gray-700">${sellerCentralMoney(item.amountCents)}</span>
+        </li>`;
+    }).join('');
+    return `<div class="min-w-0">
+        <span class="block truncate font-semibold text-gray-800" title="${sellerCentralEscape(eventNames.join(' · '))}">${sellerCentralEscape(eventSummary || 'Pedido')}</span>
+        <span class="mt-0.5 block text-gray-500">${itemCountLabel} · ${vacancyLabel}</span>
+        ${itemCount > 1 ? `<details class="seller-admin-order-details mt-1">
+            <summary class="cursor-pointer select-none text-[11px] font-semibold text-blue-700 hover:text-blue-900">Ver itens da venda</summary>
+            <ul class="mt-1 max-h-48 overflow-y-auto rounded-md border border-gray-100 bg-gray-50 px-2">${itemRows}</ul>
+        </details>` : `<span class="mt-0.5 block truncate text-gray-500" title="${sellerCentralEscape([
+            items[0].category, items[0].date, items[0].hour,
+        ].filter(Boolean).join(' · '))}">${sellerCentralEscape([
+            items[0].category, items[0].date, items[0].hour,
+        ].filter(Boolean).join(' · '))}</span>`}
+    </div>`;
 }
 
 function sellerOrderItemsText(order) {
@@ -16037,6 +16076,38 @@ function getFilteredSellerAdminOrders() {
     });
 }
 
+window.resetSellerAdminOrdersPage = function() {
+    sellerAdminOrdersPage = 1;
+    window.renderSellerCentral?.();
+};
+
+window.clearSellerAdminOrderFilters = function() {
+    const defaults = {
+        sellerAdminSellerFilter: '',
+        sellerAdminEventFilter: '',
+        sellerAdminStatusFilter: 'all',
+        sellerAdminCommissionFilter: 'all',
+        sellerAdminFromDate: '',
+        sellerAdminToDate: '',
+    };
+    for (const [id, value] of Object.entries(defaults)) {
+        const control = document.getElementById(id);
+        if (control) control.value = value;
+    }
+    sellerAdminOrdersPage = 1;
+    window.renderSellerCentral?.();
+};
+
+window.changeSellerAdminOrdersPage = function(page) {
+    const filteredOrders = getFilteredSellerAdminOrders();
+    const totalPages = Math.max(1, Math.ceil(filteredOrders.length / sellerAdminOrdersPageSize));
+    const requestedPage = Number(page);
+    sellerAdminOrdersPage = Number.isInteger(requestedPage)
+        ? Math.min(totalPages, Math.max(1, requestedPage))
+        : 1;
+    window.renderSellerCentral?.();
+};
+
 function renderSellerSelfPanel() {
     const data = sellerCentralState.self;
     if (!data) return;
@@ -16241,30 +16312,62 @@ function renderSellerAdminPanel() {
             </tr>`).join('') : '<tr><td colspan="11" class="py-5 text-center text-gray-400">Nenhum usuário com cargo Vendedor.</td></tr>';
     }
     const filteredOrders = getFilteredSellerAdminOrders();
+    const totalOrderPages = Math.max(1, Math.ceil(filteredOrders.length / sellerAdminOrdersPageSize));
+    sellerAdminOrdersPage = Math.min(sellerAdminOrdersPage, totalOrderPages);
+    const orderStartIndex = (sellerAdminOrdersPage - 1) * sellerAdminOrdersPageSize;
+    const visibleOrders = filteredOrders.slice(orderStartIndex, orderStartIndex + sellerAdminOrdersPageSize);
     const ordersBody = document.getElementById('sellerAdminOrdersTableBody');
     if (ordersBody) {
-        ordersBody.innerHTML = filteredOrders.length ? filteredOrders.map(order => {
+        ordersBody.innerHTML = filteredOrders.length ? visibleOrders.map(order => {
             const commission = commissions.find(item => item.orderId === order.id);
             const commissionStatus = commission?.status || 'none';
+            const sellerUid = String(order.sellerUid || '');
+            const sellerDisplayName = sellerNames.get(sellerUid) || sellerUid || '—';
+            const sellerDisplay = sellerDisplayName === sellerUid && sellerUid
+                ? `<span title="ID completo: ${sellerCentralEscape(sellerUid)}">ID ${sellerCentralEscape(sellerUid.slice(0, 8))}…</span>`
+                : sellerCentralEscape(sellerDisplayName);
+            const commissionDetails = commission
+                ? `<span class="block font-semibold text-gray-800">${sellerCentralMoney(commission.amountCents)}</span>
+                    <span class="block text-[10px] text-gray-500">${Number(commission.rate) || 0}%</span>
+                    <span class="mt-1 inline-flex rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">${sellerCentralEscape(sellerCentralLabel(commissionStatus))}</span>`
+                : '<span class="text-gray-400">Sem comissão</span>';
+            const paymentStatus = sellerCentralEscape(sellerCentralLabel(order.paymentStatus));
+            const paymentTone = order.paymentStatus === 'paid'
+                ? 'bg-emerald-50 text-emerald-700'
+                : ['pending', 'creating'].includes(order.paymentStatus)
+                    ? 'bg-amber-50 text-amber-800'
+                    : 'bg-gray-100 text-gray-600';
             const enrollmentStatus = order.fulfillment === 'manual'
                 ? (order.enrollmentStatus === 'completed'
-                    ? 'Concluída'
+                    ? '<span class="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">Concluída</span>'
                     : order.paymentStatus === 'paid'
-                        ? `<button type="button" onclick="completeSellerManualEnrollment('${sellerCentralEscape(order.id)}')" class="rounded bg-orange-100 px-2 py-1 text-orange-800">Concluir inscrição</button>`
-                        : 'Aguardando pagamento')
-                : 'Reserva automática';
-            return `<tr class="border-b border-gray-100">
-                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
-                <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(order.sellerUid) || order.sellerUid)}</td>
-                <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
-                <td class="py-2 px-2">${sellerOrderItemsHtml(order)}</td>
-                <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
-                <td class="py-2 px-2">${commission ? sellerCentralMoney(commission.amountCents) : '—'}${commission ? `<div class="text-gray-400">${Number(commission.rate)}%</div>` : ''}</td>
-                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}</td>
-                <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(commissionStatus))}</td>
-                <td class="py-2 px-2">${enrollmentStatus}</td>
+                        ? `<button type="button" onclick="completeSellerManualEnrollment('${sellerCentralEscape(order.id)}')" class="rounded-lg bg-orange-50 px-2 py-1 font-semibold text-orange-800 hover:bg-orange-100">Concluir inscrição</button>`
+                        : '<span class="text-gray-500">Aguardando pagamento</span>')
+                : '<span class="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">Reserva automática</span>';
+            return `<tr class="border-b border-gray-100 align-top hover:bg-gray-50/70">
+                <td class="py-3 px-2 text-gray-600">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
+                <td class="break-words py-3 px-2 font-medium text-gray-700">${sellerDisplay}</td>
+                <td class="break-words py-3 px-2"><span class="block font-medium text-gray-800">${sellerCentralEscape(order.customerName || '—')}</span><span class="mt-0.5 block break-all text-[10px] text-gray-500">${sellerCentralEscape(order.customerEmail || '')}</span></td>
+                <td class="py-3 px-2">${sellerAdminOrderItemsHtml(order)}</td>
+                <td class="py-3 px-2 font-semibold text-gray-800">${sellerCentralMoney(order.amountCents)}</td>
+                <td class="py-3 px-2">${commissionDetails}</td>
+                <td class="py-3 px-2"><span class="inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${paymentTone}">${paymentStatus}</span></td>
+                <td class="py-3 px-2">${enrollmentStatus}</td>
             </tr>`;
-        }).join('') : '<tr><td colspan="9" class="py-5 text-center text-gray-400">Nenhuma venda corresponde aos filtros.</td></tr>';
+        }).join('') : '<tr><td colspan="8" class="py-8 text-center text-gray-400">Nenhuma venda corresponde aos filtros.</td></tr>';
+    }
+    const ordersPagination = document.getElementById('sellerAdminOrdersPagination');
+    if (ordersPagination) {
+        const firstVisibleOrder = filteredOrders.length ? orderStartIndex + 1 : 0;
+        const lastVisibleOrder = Math.min(orderStartIndex + sellerAdminOrdersPageSize, filteredOrders.length);
+        ordersPagination.innerHTML = filteredOrders.length
+            ? `<span>Mostrando ${firstVisibleOrder}–${lastVisibleOrder} de ${filteredOrders.length} venda${filteredOrders.length === 1 ? '' : 's'}</span>
+                ${totalOrderPages > 1 ? `<div class="flex items-center gap-2">
+                    <button type="button" onclick="changeSellerAdminOrdersPage(${sellerAdminOrdersPage - 1})" ${sellerAdminOrdersPage <= 1 ? 'disabled' : ''} class="rounded border border-gray-300 px-3 py-1.5 font-semibold enabled:hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Anterior</button>
+                    <span>Página ${sellerAdminOrdersPage} de ${totalOrderPages}</span>
+                    <button type="button" onclick="changeSellerAdminOrdersPage(${sellerAdminOrdersPage + 1})" ${sellerAdminOrdersPage >= totalOrderPages ? 'disabled' : ''} class="rounded border border-gray-300 px-3 py-1.5 font-semibold enabled:hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Próxima</button>
+                </div>` : ''}`
+            : '<span>Nenhuma venda para mostrar.</span>';
     }
     const withdrawalsBody = document.getElementById('sellerAdminWithdrawalsTableBody');
     if (withdrawalsBody) {
@@ -16760,7 +16863,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionFreefireScoring':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-eqp-alias-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=xtreino-sales-elite-clean-push-1')
                         .then(m => m.openFreefireScoringAdmin())
                         .catch(error => {
                             console.error('[Free Fire] Falha ao carregar o placar:', error);
@@ -16783,7 +16886,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionRanking':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-eqp-alias-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=xtreino-sales-elite-clean-push-1')
                         .then(m => m.openFreefireRankingAdmin())
                         .catch(error => {
                             console.error('[Ranking] Falha ao carregar a seção:', error);

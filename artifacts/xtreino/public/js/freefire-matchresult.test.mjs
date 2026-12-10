@@ -248,6 +248,32 @@ test('does not match different teams by the shared generic word TROPA', () => {
   assert.deepEqual(mapped.errors, []);
 });
 
+test('does not map a team to another roster team using only the shared word ELITE', () => {
+  const officialRoster = [
+    { slot: 1, label: 'TIME A', teamName: 'APEXION ELITE' },
+    { slot: 11, label: 'TIME K', teamName: 'SION ELITE' },
+  ];
+
+  assert.equal(
+    resolveMatchResultTeam('APEXION ELITE', [officialRoster[1]]).status,
+    'unmatched',
+  );
+  assert.equal(
+    resolveMatchResultTeam('APEXION ELITE', officialRoster).team.teamName,
+    'APEXION ELITE',
+  );
+
+  const mapped = mapMatchResultTeamsToRoster({
+    teams: [{ teamName: 'APEXION ELITE', rank: 1, kills: 5 }],
+  }, officialRoster);
+
+  assert.deepEqual(
+    mapped.teams.map(team => [team.teamName, team.slot, team.matchType]),
+    [['APEXION ELITE', 1, 'exact']],
+  );
+  assert.deepEqual(mapped.errors, []);
+});
+
 test('matches a one-character-short team name when there is only one candidate', () => {
   assert.equal(resolveMatchResultTeam('KONOH + TIME F', roster).team.teamName, 'Konoha');
 });
