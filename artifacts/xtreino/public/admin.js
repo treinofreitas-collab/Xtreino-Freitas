@@ -1449,7 +1449,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
   function getAdminSpecLogoModule() {
     if (!addModoLigaSpecModulePromise) {
-      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=manual-add-spec-team-v1');
+      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
     }
     return addModoLigaSpecModulePromise;
   }
@@ -4781,14 +4781,14 @@ window.showWarningToast = function(message, title = 'Atenção') {
   function getEventTypeConfig() {
     return {
       canonical: {
-        'modo-liga': (s) => s === 'liga' || s === 'modo-liga' || s.includes('modo liga') || s.includes('modo-liga'),
+        'modo-liga': (s) => s === 'liga' || s === 'acesso' || s === 'modo-liga' || s.includes('modo liga') || s.includes('modo-liga'),
         'camp-final': (s) => s === 'camp-final' || s.includes('camp final') || s.includes('vaga direto') || s.includes('camp-final'),
         'camp-freitas': (s) => s === 'camp' || s === 'camp-freitas' || s.includes('camp freitas') || s.includes('camp-freitas'),
         'semanal-freitas': (s) => s === 'semanal' || s === 'semanal-freitas' || s.includes('semanal freitas') || s.includes('semanal-freitas'),
         'xtreino-tokens': (s) => s.includes('xtreino') || s === 'xtreino-tokens'
       },
       aliases: {
-        'modo-liga': ['modo-liga','liga','modo liga'],
+        'modo-liga': ['modo-liga','liga','modo liga','acesso'],
         'camp-freitas': ['camp-freitas','camp','camp freitas'],
         'camp-final': ['camp-final','camp final','final','vaga direto','vaga final'],
         'semanal-freitas': ['semanal-freitas','semanal','semanal freitas'],
@@ -6190,8 +6190,8 @@ window.showWarningToast = function(message, title = 'Atenção') {
             uploadSpecLogoButton.disabled = true;
             uploadSpecLogoButton.innerHTML = '<i class="fas fa-spinner fa-spin text-[10px]" aria-hidden="true"></i>';
             try {
-              if (!['19', '20', '21', '22', '23', '00'].includes(targetHH)) {
-                throw new Error('O envio de logos SPEC está disponível para os horários 19h, 20h, 21h, 22h, 23h e 00h.');
+              if (!['18', '19', '20', '21', '22', '23', '00'].includes(targetHH)) {
+                throw new Error('O envio de logos SPEC está disponível para os horários 18h, 19h, 20h, 21h, 22h, 23h e 00h.');
               }
               if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
                 throw new Error('Envie a logo em PNG, JPG ou WebP.');
@@ -6220,7 +6220,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                 throw new Error(availability.message || 'Não foi possível consultar as opções SPEC deste horário.');
               }
 
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-logo-upload-pencil-1');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
               const availableSelections = [
                 ...(Array.isArray(availability.availableLetters) ? availability.availableLetters : []),
                 ...(Array.isArray(availability.availableAvatars)
@@ -6444,13 +6444,13 @@ window.showWarningToast = function(message, title = 'Atenção') {
             editBtn.disabled = true;
             editBtn.textContent = 'Preparando logo…';
             try {
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=spec-registration-original-logo-1');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
               const letter = specLogos.normalizeModoLigaSpecLetter(typedLetter);
               if (!letter) {
                 window.alert('Letra inválida. Use uma letra de A a Z.');
                 return;
               }
-              if (!['19', '20', '21', '22', '23', '00'].includes(targetHH)) {
+              if (!['18', '19', '20', '21', '22', '23', '00'].includes(targetHH)) {
                 throw new Error('O horário selecionado não é válido para as logos Modo Liga.');
               }
 
@@ -16854,7 +16854,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                     }
                     break;
                 case 'sectionSpecLogos':
-                    await import('./js/admin-spec-logos.mjs?v=spec-registration-original-logo-1')
+                    await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1')
                         .then(m => m.openSpecLogosAdmin())
                         .catch(error => {
                             console.error('[SPEC] Falha ao carregar as logos:', error);
@@ -16863,7 +16863,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionFreefireScoring':
-                    await import('./js/admin-freefire-scoring.mjs?v=xtreino-sales-elite-clean-push-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-18h-1')
                         .then(m => m.openFreefireScoringAdmin())
                         .catch(error => {
                             console.error('[Free Fire] Falha ao carregar o placar:', error);
@@ -16886,7 +16886,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionRanking':
-                    await import('./js/admin-freefire-scoring.mjs?v=xtreino-sales-elite-clean-push-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-18h-1')
                         .then(m => m.openFreefireRankingAdmin())
                         .catch(error => {
                             console.error('[Ranking] Falha ao carregar a seção:', error);

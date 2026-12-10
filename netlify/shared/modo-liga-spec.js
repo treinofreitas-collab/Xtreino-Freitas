@@ -1,4 +1,4 @@
-const SPEC_HOURS = new Set(["19", "20", "21", "22", "23", "00"]);
+const SPEC_HOURS = new Set(["18", "19", "20", "21", "22", "23", "00"]);
 const SPEC_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const FIRST_SPEC_CODE = 902000034;
 const SPEC_STORAGE_ROOT = "teams/modo-liga/logos/spec";

@@ -6,7 +6,7 @@ import { GetModoLigaRegistrationLogoOriginalParams } from "@workspace/api-zod";
 import { Router, type IRouter, type Request } from "express";
 
 const router: IRouter = Router();
-const ALLOWED_HOURS = new Set(["19", "20", "21", "22", "23", "00"]);
+const ALLOWED_HOURS = new Set(["18", "19", "20", "21", "22", "23", "00"]);
 const ALLOWED_ROLES = new Set(["ceo", "gerente", "socio", "operador", "streamer"]);
 const ALLOWED_MANAGEMENT_ROLES = new Set(["ceo", "gerente"]);
 const MAX_EXPORT_BYTES = 4 * 1024 * 1024;
@@ -21,6 +21,14 @@ const SPEC_CODE_VALUE_PATTERN = /^9020000(?:3[4-9]|[45][0-9]|30|0[67])$/;
 function firstString(value: unknown): string | undefined {
   const candidate = Array.isArray(value) ? value[0] : value;
   return typeof candidate === "string" ? candidate : undefined;
+}
+
+function parseNonNegativeInteger(value: unknown, fallback: number): number | null {
+  if (value == null || value === "") return fallback;
+  const candidate = firstString(value);
+  if (candidate == null) return null;
+  const parsed = Number(candidate);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function normalizeHour(value: unknown): string | null {
