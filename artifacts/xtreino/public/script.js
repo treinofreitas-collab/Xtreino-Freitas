@@ -3355,6 +3355,25 @@ function matchesPermanentHourLock(lockData, eventType, eventConfig = {}) {
     if (!lockData || lockData.locked !== true) return false;
     return bookingLockAppliesToEvent(lockData, eventType, eventConfig);
 }
+function matchesExplicitlyUnlockedModoLigaHour(lockData, eventType, eventConfig = {}) {
+    if (!lockData || lockData.locked !== false) return false;
+    const rawLockType = lockData.eventType || lockData.event_type || '';
+    if (!rawLockType) return false;
+    const isModoLiga = [
+        eventType,
+        eventConfig.eventType,
+        eventConfig.name,
+        eventConfig.label,
+        eventConfig.modo,
+        eventConfig.adminEventId
+    ].filter(Boolean).some(candidate => normalizeEventType(candidate) === 'modo-liga');
+    return isModoLiga && normalizeEventType(rawLockType) === 'modo-liga';
+}
+function explicitlyUnlockedModoLigaHour(record, eventType, eventConfig = {}) {
+    if (!matchesExplicitlyUnlockedModoLigaHour(record, eventType, eventConfig)) return null;
+    const hour = parseInt(String(bookingLockHourValue(record)), 10);
+    return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : null;
+}
 function bookingLockHourValue(record) {
     if (!record) return '';
     if (record.hour === 0) return 0;
@@ -5654,7 +5673,9 @@ function setSchedTomorrow() {
 function _calEventHours(eventType) {
     const t = String(eventType || '').toLowerCase();
     if (t === 'xtreino-tokens')  return ['14','15','16','17','18','19','20','21','22','23'];
-    if (t === 'modo-liga')       return ['14','15','17','18'];
+    if (normalizeEventType(t) === 'modo-liga') {
+        return Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
+    }
     if (t === 'semanal-freitas') return ['20','21','22'];
     if (t === 'camp-freitas')    return ['19','20','21','22','23'];
     // Eventos dinâmicos: usar slots do scheduleConfig
@@ -5662,6 +5683,25 @@ function _calEventHours(eventType) {
         return scheduleConfig[eventType].slots.map(s => String(s).replace(/\D/g, ''));
     }
     return [];
+}
+
+function getBookingTimeSlots(eventType, eventConfig = {}, explicitlyUnlockedHours = []) {
+    const isModoLiga = [eventType, eventConfig.eventType, eventConfig.label, eventConfig.modo]
+        .some(value => normalizeEventType(value) === 'modo-liga');
+    const hours = new Set(isModoLiga
+        ? [0, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        : [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    if (isModoLiga) {
+        explicitlyUnlockedHours.forEach(value => {
+            const hour = Number(value);
+            if (Number.isInteger(hour) && hour >= 0 && hour <= 23) hours.add(hour);
+        });
+    }
+
+    return [...hours].sort((left, right) => left - right).map(hour => ({
+        value: `${hour}h`,
+        label: hour === 0 ? '00h00' : `${String(hour).padStart(2, '0')}h`,
+    }));
 }
 
 // Carrega travas do Firestore e re-renderiza o calendário (assíncrono, não bloqueia UI)
@@ -6005,46 +6045,62 @@ async function renderScheduleTimes() {
     const isToday = date === window.BrasiliaTime.dateKey(now);
     const isModoLiga = [eventType, eventConfig.eventType, eventConfig.label, eventConfig.modo]
         .some(value => normalizeEventType(value) === 'modo-liga');
-    const slots = [
-        ...(isModoLiga ? [{ value: '0h', label: '00h00' }] : []),
-        ...['14h', '15h', '16h', '17h', '18h', '19h', '20h', '21h', '22h', '23h']
-            .map(value => ({ value, label: value }))
-    ];
+    let slots = getBookingTimeSlots(eventType, eventConfig);
+    const availabilityCheckSlots = isModoLiga
+        ? Array.from({ length: 24 }, (_, hour) => `${hour}h`)
+        : slots.map(slot => slot.value);
 
     // Buscar horários travados E vagas ocupadas em PARALELO antes de renderizar qualquer botão
     let lockedHours = new Set();
     let occupied = {};
     let unavailableHours = new Set();
     try {
-        const { collection, query, where, getDocs } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const { collection, query, where, getDocs, getDocsFromServer } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
         if (renderGeneration !== window.__schedRenderGeneration) return;
 
         // Ocupação vem do servidor autenticado: o navegador não lê reservas de outras contas.
         window._freeHoursMap = window._freeHoursMap || {};
         window._freeHoursMap[date] = {};
 
-        const _initHlCacheKey = `__hlCache_${eventType || 'all'}`;
-        const _initHlCache = window[_initHlCacheKey];
-        const _initHlPromise = (_initHlCache && Date.now() - _initHlCache.ts < 120000)
-            ? Promise.resolve(_initHlCache.hours)
-            : getDocs(collection(window.firebaseDb, 'event_hour_locks')).then(snap => {
-                const hours = new Set();
-                snap.forEach(d => {
-                    const data = d.data();
-                    if (!matchesPermanentHourLock(data, eventType, cfg)) return;
-                    const h = parseInt(String(bookingLockHourValue(data)), 10);
-                    if (!isNaN(h) && h >= 0 && h <= 23) hours.add(h);
-                });
-                window[_initHlCacheKey] = { hours, ts: Date.now() };
-                return hours;
-            }).catch(() => new Set());
+        const _initHlCacheKey = `__hlCache_v2_${eventType || 'all'}`;
+        const _initHlPromise = getDocsFromServer(collection(window.firebaseDb, 'event_hour_locks')).then(snap => {
+            const hours = new Set();
+            const explicitlyUnlockedHours = new Set();
+            snap.forEach(d => {
+                const data = d.data();
+                const h = parseInt(String(bookingLockHourValue(data)), 10);
+                if (!Number.isInteger(h) || h < 0 || h > 23) return;
+                if (matchesPermanentHourLock(data, eventType, cfg)) hours.add(h);
+                else {
+                    const unlockedHour = explicitlyUnlockedModoLigaHour(data, eventType, cfg);
+                    if (unlockedHour !== null) explicitlyUnlockedHours.add(unlockedHour);
+                }
+            });
+            const lockState = { hours, explicitlyUnlockedHours, ts: Date.now() };
+            window[_initHlCacheKey] = lockState;
+            return lockState;
+        });
 
-        const [_initOvSnap, _initHlHours, availabilitySnapshot] = await Promise.all([
-            getDocs(query(collection(window.firebaseDb, 'schedule_overrides'), where('date', '==', date))).catch(() => null),
+        const [_initOvSnap, lockState, availabilitySnapshot] = await Promise.all([
+            getDocsFromServer(query(collection(window.firebaseDb, 'schedule_overrides'), where('date', '==', date))),
             _initHlPromise,
-            fetchScheduleAvailabilitySnapshot(date, eventType, slots.map(slot => slot.value))
+            fetchScheduleAvailabilitySnapshot(date, eventType, availabilityCheckSlots)
         ]);
         if (renderGeneration !== window.__schedRenderGeneration) return;
+        const explicitlyUnlockedHours = new Set(lockState.explicitlyUnlockedHours);
+        if (_initOvSnap) {
+            _initOvSnap.forEach(doc => {
+                const unlockedHour = explicitlyUnlockedModoLigaHour(doc.data(), eventType, eventConfig);
+                if (unlockedHour !== null) explicitlyUnlockedHours.add(unlockedHour);
+            });
+        }
+        lockState.explicitlyUnlockedHours = explicitlyUnlockedHours;
+        window[_initHlCacheKey] = lockState;
+        slots = getBookingTimeSlots(
+            eventType,
+            eventConfig,
+            Array.from(explicitlyUnlockedHours),
+        );
         occupied = Object.fromEntries(slots.map(slot => {
             const hour = parseInt(slot.value, 10);
             const hourKey = String(hour).padStart(2, '0');
@@ -6053,7 +6109,7 @@ async function renderScheduleTimes() {
         }));
         scheduleCache[cacheKey] = occupied;
         window.__schedListenerKey = cacheKey;
-        lockedHours = new Set(_initHlHours);
+        lockedHours = new Set(lockState.hours);
         if (_initOvSnap) {
             _initOvSnap.forEach(doc => {
                 const ov = doc.data();
@@ -6160,12 +6216,12 @@ function highlightSelectedSlot(selectedBtn, container) {
 async function fetchOccupiedForDate(day, date, eventType) {
     try {
         const eventConfig = getActiveScheduleConfig(eventType);
-        const isModoLiga = [eventType, eventConfig.eventType, eventConfig.label, eventConfig.modo]
-            .some(value => normalizeEventType(value) === 'modo-liga');
-        const times = [
-            ...(isModoLiga ? ['0h'] : []),
-            ...['14h', '15h', '16h', '17h', '18h', '19h', '20h', '21h', '22h', '23h']
-        ];
+        const lockState = window[`__hlCache_v2_${eventType || 'all'}`];
+        const times = getBookingTimeSlots(
+            eventType,
+            eventConfig,
+            Array.from(lockState?.explicitlyUnlockedHours || []),
+        ).map(slot => slot.value);
         const snapshot = await fetchScheduleAvailabilitySnapshot(date, eventType, times);
         const map = {};
         for (const time of times) {
@@ -6386,7 +6442,7 @@ async function updateOccupiedAndRefreshButtons(day, date, eventType, container) 
     )).catch(() => null);
 
     // event_hour_locks: cache global de 2 min (não muda com frequência)
-    const _hlCacheKey = `__hlCache_${eventType || 'all'}`;
+    const _hlCacheKey = `__hlCache_v2_${eventType || 'all'}`;
     const _hlCache = window[_hlCacheKey];
     const _hlPromise = (_hlCache && Date.now() - _hlCache.ts < 120000)
         ? Promise.resolve(_hlCache.hours)
@@ -6945,10 +7001,10 @@ async function updateModoLigaSpecLetterPickers() {
         renderModoLigaSpecLetterButtons([]);
         return;
     }
-    const supportedHours = new Set(['19', '20', '21', '22', '23', '00']);
+    const supportedHours = new Set(['18', '19', '20', '21', '22', '23', '00', '01', '02']);
     if (selection.groups.some(group => group.hours.some(hour => !supportedHours.has(hour)))) {
         for (const team of teams) {
-            team.modoLigaSpecLoadError = 'Letras e avatares SPEC estão disponíveis para 19h, 20h, 21h, 22h, 23h e 00h.';
+            team.modoLigaSpecLoadError = 'Letras e avatares SPEC estão disponíveis para 18h a 23h, 00h, 01h e 02h.';
         }
         renderModoLigaSpecLetterButtons([]);
         return;

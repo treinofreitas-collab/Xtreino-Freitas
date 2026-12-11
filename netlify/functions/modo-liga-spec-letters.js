@@ -17,12 +17,12 @@ exports.handler = async event => {
     if (!isModoLigaType(body.eventType)) {
       return jsonResponse(400, { availableLetters: [], availableAvatars: [], message: "A escolha de letras e avatares está disponível apenas no Modo Liga." });
     }
-    if (!Array.isArray(body.hours) || body.hours.length < 1 || body.hours.length > 7) {
+    if (!Array.isArray(body.hours) || body.hours.length < 1 || body.hours.length > 9) {
       return jsonResponse(400, { availableLetters: [], availableAvatars: [], message: "Selecione horários válidos para consultar as opções do SPEC." });
     }
     const hours = body.hours.map(normalizeSpecHour);
     if (hours.some(hour => !hour) || new Set(hours).size !== hours.length) {
-      return jsonResponse(400, { availableLetters: [], availableAvatars: [], message: "As letras e os avatares do SPEC só estão disponíveis para os horários 18h, 19h, 20h, 21h, 22h, 23h e 00h." });
+      return jsonResponse(400, { availableLetters: [], availableAvatars: [], message: "As letras e os avatares do SPEC só estão disponíveis para os horários 18h a 23h, 00h, 01h e 02h." });
     }
     const date = String(body.date || "").trim();
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null;

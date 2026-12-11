@@ -117,7 +117,9 @@ function validateRequest(body) {
   if (rawAdminEventId != null && (typeof rawAdminEventId !== "string"
       || !rawAdminEventId.trim() || rawAdminEventId.includes("/"))) invalid("Evento inválido.");
   const adminEventId = typeof rawAdminEventId === "string" ? rawAdminEventId.trim() : "";
-  const maxRequestedHours = availabilitySnapshot ? 11 : 10;
+  const maxRequestedHours = availabilitySnapshot
+    ? (isModoLigaType(eventType) ? 24 : 11)
+    : 10;
   if (!Array.isArray(selectedTimes) || selectedTimes.length < 1 || selectedTimes.length > maxRequestedHours
       || selectedTimes.some(time => typeof time !== "string" || time.length > 80)) invalid("Selecione horários válidos.");
   const hours = selectedTimes.map(hourOf);

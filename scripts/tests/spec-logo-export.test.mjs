@@ -26,13 +26,25 @@ test('SPEC logo export only accepts GET requests', async () => {
 test('SPEC logo export rejects hours outside the published schedule', async () => {
   const response = await handler({
     httpMethod: 'GET',
-    queryStringParameters: { hour: '18' },
+    queryStringParameters: { hour: '03' },
   });
 
   assert.equal(response.statusCode, 400);
   assert.deepEqual(JSON.parse(response.body), {
     error: 'Horário inválido para exportar logos.',
   });
+});
+
+test('SPEC logo export accepts the added 01h and 02h slots', async () => {
+  for (const hour of ['01', '01H', '02', '02H']) {
+    const response = await handler({
+      httpMethod: 'GET',
+      queryStringParameters: { hour },
+      headers: {},
+    });
+
+    assert.equal(response.statusCode, 401, `${hour} should pass validation and reach authentication`);
+  }
 });
 
 test('SPEC logo deletion only accepts DELETE requests', async () => {
@@ -58,7 +70,7 @@ test('SPEC logo deletion rejects invalid hours and codes before accessing storag
 });
 
 test('SPEC logo deletion accepts hours with or without an H suffix', async () => {
-  for (const hour of ['19', '19H', '19h', '00', '00H']) {
+  for (const hour of ['19', '19H', '19h', '00', '00H', '01', '01H', '01h', '02', '02H', '02h']) {
     const response = await deleteHandler({
       httpMethod: 'DELETE',
       queryStringParameters: { hour, code: '902000034' },
@@ -94,7 +106,7 @@ test('SPEC logo clear only accepts DELETE requests', async () => {
 test('SPEC logo clear rejects invalid hours before accessing storage', async () => {
   const response = await clearHandler({
     httpMethod: 'DELETE',
-    queryStringParameters: { hour: '18' },
+    queryStringParameters: { hour: '03' },
   });
 
   assert.equal(response.statusCode, 400);
@@ -104,7 +116,7 @@ test('SPEC logo clear rejects invalid hours before accessing storage', async () 
 });
 
 test('SPEC logo clear accepts hours with or without an H suffix', async () => {
-  for (const hour of ['19', '19H', '19h', '00', '00H']) {
+  for (const hour of ['19', '19H', '19h', '00', '00H', '01', '01H', '01h', '02', '02H', '02h']) {
     const response = await clearHandler({
       httpMethod: 'DELETE',
       queryStringParameters: { hour },

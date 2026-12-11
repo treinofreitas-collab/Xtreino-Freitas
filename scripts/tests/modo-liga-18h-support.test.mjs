@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const readProjectFile = path => readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
 
-test('Modo Liga 18h is accepted by the SPEC and MatchResult paths', async () => {
+test('Modo Liga 01h and 02h are accepted by the SPEC and MatchResult paths', async () => {
   const [
     adminSpec,
     matchResultView,
@@ -28,14 +28,14 @@ test('Modo Liga 18h is accepted by the SPEC and MatchResult paths', async () => 
     readProjectFile('artifacts/xtreino/public/admin.js'),
   ]);
 
-  assert.match(adminSpec, /const HOURS = \['18', '19', '20', '21', '22', '23', '00'\]/);
-  assert.match(matchResultView, /\["18", "19", "20", "21", "22", "23", "00"\]/);
-  assert.match(apiSpecRoute, /new Set\(\["18", "19", "20", "21", "22", "23", "00"\]\)/);
-  assert.match(specModule, /new Set\(\["18", "19", "20", "21", "22", "23", "00"\]\)/);
-  assert.match(specLettersHandler, /body\.hours\.length > 7/);
-  assert.match(adminScript, /\['18', '19', '20', '21', '22', '23', '00'\]\.includes\(targetHH\)/);
+  assert.match(adminSpec, /const HOURS = \['18', '19', '20', '21', '22', '23', '00', '01', '02'\]/);
+  assert.match(matchResultView, /\["18", "19", "20", "21", "22", "23", "00", "01", "02"\]/);
+  assert.match(apiSpecRoute, /new Set\(\["18", "19", "20", "21", "22", "23", "00", "01", "02"\]\)/);
+  assert.match(specModule, /new Set\(\["18", "19", "20", "21", "22", "23", "00", "01", "02"\]\)/);
+  assert.match(specLettersHandler, /body\.hours\.length > 9/);
+  assert.match(adminScript, /\['18', '19', '20', '21', '22', '23', '00', '01', '02'\]\.includes\(targetHH\)/);
   for (const handler of [specDeleteHandler, specClearHandler, specExportHandler]) {
-    assert.match(handler, /new Set\(\["18", "19", "20", "21", "22", "23", "00"\]\)/);
+    assert.match(handler, /new Set\(\["18", "19", "20", "21", "22", "23", "00", "01", "02"\]\)/);
   }
 });
 

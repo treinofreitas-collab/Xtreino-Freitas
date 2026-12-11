@@ -6,7 +6,7 @@ import { GetModoLigaRegistrationLogoOriginalParams } from "@workspace/api-zod";
 import { Router, type IRouter, type Request } from "express";
 
 const router: IRouter = Router();
-const ALLOWED_HOURS = new Set(["18", "19", "20", "21", "22", "23", "00"]);
+const ALLOWED_HOURS = new Set(["18", "19", "20", "21", "22", "23", "00", "01", "02"]);
 const ALLOWED_ROLES = new Set(["ceo", "gerente", "socio", "operador", "streamer"]);
 const ALLOWED_MANAGEMENT_ROLES = new Set(["ceo", "gerente"]);
 const MAX_EXPORT_BYTES = 4 * 1024 * 1024;

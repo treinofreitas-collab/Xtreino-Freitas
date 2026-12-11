@@ -898,7 +898,7 @@ test('renders the Modo Liga hour selector for SPEC logo matching', () => {
     eventType: 'modo-liga',
     eventLabel: 'Modo Liga',
     eventHour: '19',
-    eventHours: ['19', '20', '21', '22', '23', '00'],
+    eventHours: ['19', '20', '21', '22', '23', '00', '01', '02'],
     dropCount: 1,
     drops: [],
     standings: [],
@@ -914,6 +914,8 @@ test('renders the Modo Liga hour selector for SPEC logo matching', () => {
 
   assert.match(container.innerHTML, /Horário do Modo Liga/);
   assert.match(container.innerHTML, /<option value="19" selected>19H<\/option>/);
+  assert.match(container.innerHTML, /<option value="01" >01H<\/option>/);
+  assert.match(container.innerHTML, /<option value="02" >02H<\/option>/);
   assert.match(container.innerHTML, /data-event-hour/);
 });
 

@@ -13,11 +13,15 @@ const {
 
 test("normalizes Modo Liga hours and maps letter codes to the SPEC storage path", () => {
   assert.equal(normalizeSpecHour("Quarta - 00h"), "00");
+  assert.equal(normalizeSpecHour("01h"), "01");
+  assert.equal(normalizeSpecHour("02H"), "02");
   assert.equal(normalizeSpecHour("20h"), "20");
   assert.equal(normalizeSpecHour("14h"), "");
   assert.equal(normalizeSpecLetter(" e "), "E");
   assert.equal(normalizeSpecLetter("AA"), "");
   assert.equal(specPathForSelection("21h", "A"), "teams/modo-liga/logos/spec/21H/902000034.png");
+  assert.equal(specPathForSelection("01h", "A"), "teams/modo-liga/logos/spec/01H/902000034.png");
+  assert.equal(specPathForSelection("02H", "A"), "teams/modo-liga/logos/spec/02H/902000034.png");
   assert.equal(specPathForSelection("21h", "Z"), `teams/modo-liga/logos/spec/21H/${FIRST_SPEC_CODE + 25}.png`);
   assert.equal(normalizeSpecAvatar("avatar:kelly"), "avatar:kelly");
   assert.equal(normalizeSpecAvatar("avatar:unknown"), "");

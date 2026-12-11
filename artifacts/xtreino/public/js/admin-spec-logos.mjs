@@ -6,7 +6,7 @@ import {
   removeConnectedEdgeBackground,
 } from './spec-logo-image-tools.mjs';
 
-const HOURS = ['18', '19', '20', '21', '22', '23', '00'];
+const HOURS = ['18', '19', '20', '21', '22', '23', '00', '01', '02'];
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const MODO_LIGA_LETTERS = LETTERS.join('');
 const FIRST_CODE = 902000034;

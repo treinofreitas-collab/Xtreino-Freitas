@@ -1,4 +1,4 @@
-import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-modo-liga-18h-1';
+import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-modo-liga-01-02-2';
 import {
   MATCHRESULT_EVENT_TYPES,
   MAX_MATCHRESULT_FILE_BYTES,
@@ -14,7 +14,7 @@ import {
   SPEC_LOGO_HOURS,
   loadModoLigaSpecLogoCatalog,
   specLogoCodeForLetter,
-} from './admin-spec-logos.mjs?v=modo-liga-spec-18h-1';
+} from './admin-spec-logos.mjs?v=modo-liga-spec-01-02-2';
 import {
   accountRankingTeamId,
   aggregateGeneralRankingImport,

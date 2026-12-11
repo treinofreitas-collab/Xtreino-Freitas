@@ -1449,7 +1449,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
   function getAdminSpecLogoModule() {
     if (!addModoLigaSpecModulePromise) {
-      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
+      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
     }
     return addModoLigaSpecModulePromise;
   }
@@ -6190,8 +6190,8 @@ window.showWarningToast = function(message, title = 'Atenção') {
             uploadSpecLogoButton.disabled = true;
             uploadSpecLogoButton.innerHTML = '<i class="fas fa-spinner fa-spin text-[10px]" aria-hidden="true"></i>';
             try {
-              if (!['18', '19', '20', '21', '22', '23', '00'].includes(targetHH)) {
-                throw new Error('O envio de logos SPEC está disponível para os horários 18h, 19h, 20h, 21h, 22h, 23h e 00h.');
+              if (!['18', '19', '20', '21', '22', '23', '00', '01', '02'].includes(targetHH)) {
+                throw new Error('O envio de logos SPEC está disponível para os horários 18h a 23h, 00h, 01h e 02h.');
               }
               if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
                 throw new Error('Envie a logo em PNG, JPG ou WebP.');
@@ -6220,7 +6220,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                 throw new Error(availability.message || 'Não foi possível consultar as opções SPEC deste horário.');
               }
 
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
               const availableSelections = [
                 ...(Array.isArray(availability.availableLetters) ? availability.availableLetters : []),
                 ...(Array.isArray(availability.availableAvatars)
@@ -6444,13 +6444,13 @@ window.showWarningToast = function(message, title = 'Atenção') {
             editBtn.disabled = true;
             editBtn.textContent = 'Preparando logo…';
             try {
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
               const letter = specLogos.normalizeModoLigaSpecLetter(typedLetter);
               if (!letter) {
                 window.alert('Letra inválida. Use uma letra de A a Z.');
                 return;
               }
-              if (!['18', '19', '20', '21', '22', '23', '00'].includes(targetHH)) {
+              if (!['18', '19', '20', '21', '22', '23', '00', '01', '02'].includes(targetHH)) {
                 throw new Error('O horário selecionado não é válido para as logos Modo Liga.');
               }
 
@@ -16854,7 +16854,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                     }
                     break;
                 case 'sectionSpecLogos':
-                    await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-18h-1')
+                    await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2')
                         .then(m => m.openSpecLogosAdmin())
                         .catch(error => {
                             console.error('[SPEC] Falha ao carregar as logos:', error);
@@ -16863,7 +16863,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionFreefireScoring':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-18h-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-01-02-2')
                         .then(m => m.openFreefireScoringAdmin())
                         .catch(error => {
                             console.error('[Free Fire] Falha ao carregar o placar:', error);
@@ -16886,7 +16886,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionRanking':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-18h-1')
+                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-modo-liga-01-02-2')
                         .then(m => m.openFreefireRankingAdmin())
                         .catch(error => {
                             console.error('[Ranking] Falha ao carregar a seção:', error);

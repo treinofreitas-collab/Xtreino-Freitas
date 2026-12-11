@@ -198,7 +198,7 @@ export function createMatchResultView(container, handlers = {}) {
     const eventType = EVENTS.some(([, key]) => key === state.eventType) ? state.eventType : "modo-liga";
     const eventHour = String(state.eventHour || "");
     const eventDate = String(state.eventDate || "");
-    const eventHours = Array.isArray(state.eventHours) ? state.eventHours : ["18", "19", "20", "21", "22", "23", "00"];
+    const eventHours = Array.isArray(state.eventHours) ? state.eventHours : ["18", "19", "20", "21", "22", "23", "00", "01", "02"];
     const dropCount = Math.max(1, Math.min(5, Math.trunc(Number(state.dropCount) || 1)));
     const drops = Array.isArray(state.drops) ? state.drops : [];
     const standings = Array.isArray(state.standings) ? state.standings : [];

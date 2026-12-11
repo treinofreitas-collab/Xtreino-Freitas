@@ -412,14 +412,14 @@ test("Modo Liga accepts midnight reservations on weekends", async () => {
   assert.equal((await checkAvailability(db, saturdayMidnightLiga)).available, true);
 });
 
-test("Modo Liga availability snapshot can check all 11 calendar hours without raising the booking limit", async () => {
-  const selectedTimes = ["0h", "14h", "15h", "16h", "17h", "18h", "19h", "20h", "21h", "22h", "23h"];
+test("Modo Liga availability snapshot can check all 24 hours without raising the booking limit", async () => {
+  const selectedTimes = Array.from({ length: 24 }, (_, hour) => `${hour}h`);
   const snapshotRequest = {
     ...saturdayMidnightLiga,
     selectedTimes,
     availabilitySnapshot: true,
   };
-  assert.equal(validateRequest(snapshotRequest).hours.length, 11);
+  assert.equal(validateRequest(snapshotRequest).hours.length, 24);
   assert.throws(() => validateRequest({ ...snapshotRequest, availabilitySnapshot: false }), /horários válidos/);
   assert.throws(() => validateRequest({
     ...snapshotRequest,
@@ -444,7 +444,23 @@ test("Modo Liga availability snapshot can check all 11 calendar hours without ra
   await assert.rejects(checkAvailability(database(catalog), {
     ...snapshotRequest,
     eventType: "custom-event",
+    selectedTimes: selectedTimes.slice(0, 11),
   }), /no máximo 10 horários/);
+});
+
+test("Modo Liga availability snapshots include unlocked 01h and 02h", async () => {
+  const result = await checkAvailability(database({
+    "adminEvents/modo-liga": { eventType: "modo-liga", status: "Aberto", vagas: 15 },
+    "event_hour_locks/modo-liga__1": { eventType: "modo-liga", hour: "1", locked: false },
+    "event_hour_locks/modo-liga__2": { eventType: "modo-liga", hour: "2", locked: false },
+  }), {
+    ...saturdayMidnightLiga,
+    selectedTimes: ["Domingo - 1h", "Domingo - 2h"],
+    availabilitySnapshot: true,
+  });
+
+  assert.equal(result.availabilityByHour["01"], true);
+  assert.equal(result.availabilityByHour["02"], true);
 });
 
 test("Modo Liga applies the same per-hour lock check to 19h and 00h", async () => {
