@@ -10958,17 +10958,20 @@ let affiliatesData = [];
 let affiliateSalesData = [];
 const affiliateSalesCache = new Map();
 const affiliateSalesPending = new Map();
+const ALL_AFFILIATE_SALES_KEY = '__all_affiliates__';
+let affiliateSalesAllLoadError = false;
 let affiliateSalesGeneration = 0;
 
 function resetAffiliateSalesCache() {
     affiliateSalesGeneration++;
     affiliateSalesCache.clear();
     affiliateSalesPending.clear();
+    affiliateSalesAllLoadError = false;
     affiliateSalesData = [];
     affiliatesData = [];
     const select = document.getElementById('affiliateSalesFilter');
     if (select) {
-        select.innerHTML = '<option value="">Selecione um afiliado</option>';
+        select.innerHTML = '<option value="">Selecione um afiliado</option><option value="all">Todos os afiliados</option>';
         select.value = '';
     }
     const details = document.getElementById('affiliateDetailsOverlay');
@@ -11139,13 +11142,74 @@ async function loadAffiliateSales(affiliateId, { force = false } = {}) {
     }
 }
 
+async function loadAllAffiliateSales({ force = false } = {}) {
+    const generation = affiliateSalesGeneration;
+    const select = document.getElementById('affiliateSalesFilter');
+    const refresh = document.getElementById('affiliateSalesRefresh');
+    const existingRequest = affiliateSalesPending.get(ALL_AFFILIATE_SALES_KEY);
+    if (existingRequest) return existingRequest;
+
+    const affiliateIds = [...new Set(affiliatesData
+        .map(affiliate => String(affiliate.id || '').trim())
+        .filter(Boolean))];
+    const affiliateIdsToLoad = force
+        ? affiliateIds
+        : affiliateIds.filter(affiliateId => !affiliateSalesCache.has(affiliateId));
+    if (!affiliateIdsToLoad.length) {
+        affiliateSalesAllLoadError = false;
+        renderAffiliateSalesTable();
+        updateAffiliateStats();
+        if (refresh && select?.value === 'all') refresh.disabled = false;
+        return true;
+    }
+
+    affiliateSalesAllLoadError = false;
+    if (refresh && select?.value === 'all') refresh.disabled = true;
+    const request = (async () => {
+        const failedAffiliateIds = [];
+        const batchSize = 5;
+        for (let index = 0; index < affiliateIdsToLoad.length; index += batchSize) {
+            const batch = affiliateIdsToLoad.slice(index, index + batchSize);
+            const results = await Promise.all(batch.map(async affiliateId => ({
+                affiliateId,
+                sales: await loadAffiliateSales(affiliateId, { force }),
+            })));
+            if (generation !== affiliateSalesGeneration) return null;
+            results.forEach(result => {
+                if (!Array.isArray(result.sales)) failedAffiliateIds.push(result.affiliateId);
+            });
+        }
+        return failedAffiliateIds;
+    })();
+    affiliateSalesPending.set(ALL_AFFILIATE_SALES_KEY, request);
+    renderAffiliateSalesTable();
+
+    try {
+        const failedAffiliateIds = await request;
+        if (generation !== affiliateSalesGeneration) return null;
+        affiliateSalesAllLoadError = !Array.isArray(failedAffiliateIds) || failedAffiliateIds.length > 0;
+        return !affiliateSalesAllLoadError;
+    } finally {
+        if (affiliateSalesPending.get(ALL_AFFILIATE_SALES_KEY) === request) {
+            affiliateSalesPending.delete(ALL_AFFILIATE_SALES_KEY);
+        }
+        if (refresh && generation === affiliateSalesGeneration) {
+            refresh.disabled = !select?.value || affiliateSalesPending.has(select.value);
+        }
+        if (select?.value === 'all' && generation === affiliateSalesGeneration) {
+            renderAffiliateSalesTable();
+            updateAffiliateStats();
+        }
+    }
+}
+
 // Popular filtro de afiliados
 function populateAffiliateFilter() {
     const select = document.getElementById('affiliateSalesFilter');
     if (!select) return;
 
     const currentValue = select.value || '';
-    select.innerHTML = '<option value="">Selecione um afiliado</option>';
+    select.innerHTML = '<option value="">Selecione um afiliado</option><option value="all">Todos os afiliados</option>';
     [...affiliatesData]
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
         .forEach(affiliate => {
@@ -11154,7 +11218,9 @@ function populateAffiliateFilter() {
         option.textContent = `${affiliate.name} (${affiliate.email})`;
         select.appendChild(option);
     });
-    select.value = affiliatesData.some(affiliate => affiliate.id === currentValue) ? currentValue : '';
+    select.value = currentValue === 'all' || affiliatesData.some(affiliate => affiliate.id === currentValue)
+        ? currentValue
+        : '';
 }
 
 // Filtrar tabela de afiliados por busca individual
@@ -11259,39 +11325,68 @@ function renderAffiliateSalesTable() {
     const search = String(document.getElementById('affiliateSalesSearch')?.value || '').trim().toLocaleLowerCase('pt-BR');
     const countEl = document.getElementById('affiliateSalesCount');
     const summary = document.getElementById('affiliateSalesSummary');
+    const allSummary = document.getElementById('affiliateSalesAllSummary');
+    const isAllAffiliates = affiliateFilter === 'all';
     const selectedAffiliate = affiliatesData.find(affiliate => affiliate.id === affiliateFilter);
 
-    if (!affiliateFilter || !selectedAffiliate) {
+    if (!affiliateFilter || (!isAllAffiliates && !selectedAffiliate)) {
         const refresh = document.getElementById('affiliateSalesRefresh');
         if (refresh) refresh.disabled = true;
         if (countEl) countEl.textContent = 'Selecione um afiliado';
         if (summary) summary.style.display = 'none';
+        if (allSummary) allSummary.style.display = 'none';
         results.innerHTML = `<div class="rounded-xl border border-dashed border-gray-200 py-10 text-center">
             <div class="mb-2 text-2xl">👤</div>
             <p class="font-semibold text-gray-700">Escolha um afiliado</p>
-            <p class="mt-1 text-sm text-gray-500">As vendas e comissões aparecerão aqui sem misturar os demais afiliados.</p>
+            <p class="mt-1 text-sm text-gray-500">Selecione um afiliado ou “Todos os afiliados” para ver o resumo consolidado.</p>
         </div>`;
         return;
     }
 
-    if (affiliateSalesPending.has(affiliateFilter)) {
-        if (countEl) countEl.textContent = 'Carregando vendas do afiliado…';
-        if (summary) summary.style.display = 'none';
-        results.innerHTML = '<div role="status" class="rounded-xl border border-gray-200 py-10 text-center text-sm text-gray-500">Carregando somente as vendas deste afiliado…</div>';
-        return;
-    }
-    if (!affiliateSalesCache.has(affiliateFilter)) {
-        if (countEl) countEl.textContent = 'Vendas ainda não carregadas';
-        if (summary) summary.style.display = 'none';
-        results.innerHTML = '<div class="rounded-xl border border-gray-200 py-8 text-center text-sm text-gray-500">Clique em Atualizar vendas para carregar este afiliado.</div>';
-        return;
+    if (isAllAffiliates) {
+        const allLoaded = affiliatesData.every(affiliate => affiliateSalesCache.has(affiliate.id));
+        if (affiliateSalesPending.has(ALL_AFFILIATE_SALES_KEY)) {
+            if (countEl) countEl.textContent = 'Carregando vendas de todos os afiliados…';
+            if (summary) summary.style.display = 'none';
+            if (allSummary) allSummary.style.display = 'none';
+            results.innerHTML = '<div role="status" class="rounded-xl border border-gray-200 py-10 text-center text-sm text-gray-500">Consultando os históricos de cada afiliado…</div>';
+            return;
+        }
+        if (affiliateSalesAllLoadError || !allLoaded) {
+            if (countEl) countEl.textContent = 'Resumo geral incompleto';
+            if (summary) summary.style.display = 'none';
+            if (allSummary) allSummary.style.display = 'none';
+            results.innerHTML = `<div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                Não foi possível carregar todos os históricos; o resumo geral não será exibido com dados parciais.
+                <span class="block mt-1">Clique em “Atualizar vendas” para tentar novamente.</span>
+            </div>`;
+            return;
+        }
+    } else {
+        if (allSummary) allSummary.style.display = 'none';
+        if (affiliateSalesPending.has(affiliateFilter)) {
+            if (countEl) countEl.textContent = 'Carregando vendas do afiliado…';
+            if (summary) summary.style.display = 'none';
+            results.innerHTML = '<div role="status" class="rounded-xl border border-gray-200 py-10 text-center text-sm text-gray-500">Carregando somente as vendas deste afiliado…</div>';
+            return;
+        }
+        if (!affiliateSalesCache.has(affiliateFilter)) {
+            if (countEl) countEl.textContent = 'Vendas ainda não carregadas';
+            if (summary) summary.style.display = 'none';
+            results.innerHTML = '<div class="rounded-xl border border-gray-200 py-8 text-center text-sm text-gray-500">Clique em Atualizar vendas para carregar este afiliado.</div>';
+            return;
+        }
     }
 
-    const filteredSales = affiliateSalesData
-        .filter(sale => sale.affiliateId === affiliateFilter)
+    const salesForSelection = isAllAffiliates
+        ? affiliatesData.flatMap(affiliate => affiliateSalesCache.get(affiliate.id) || [])
+        : affiliateSalesCache.get(affiliateFilter) || [];
+    const affiliatesById = new Map(affiliatesData.map(affiliate => [affiliate.id, affiliate]));
+    const filteredSales = salesForSelection
         .filter(sale => statusFilter === 'all' || sale.status === statusFilter)
         .filter(sale => !search || [
-            sale.customerName, sale.customerEmail, sale.productName, sale.productId
+            sale.customerName, sale.customerEmail, sale.productName, sale.productId,
+            ...(isAllAffiliates ? [affiliatesById.get(sale.affiliateId)?.name, affiliatesById.get(sale.affiliateId)?.email] : []),
         ].some(value => String(value || '').toLocaleLowerCase('pt-BR').includes(search)))
         .sort((a, b) => {
             const toMillis = value => {
@@ -11314,20 +11409,52 @@ function renderAffiliateSalesTable() {
         } catch (_) { return 'Data não informada'; }
     };
 
-    const totalSalesValue = filteredSales.reduce((sum, sale) => sum + Number(sale.saleValue || 0), 0);
-    const totalCommission = filteredSales.reduce((sum, sale) => sum + Number(sale.commissionAmount || 0), 0);
-    const summaryCount = document.getElementById('affiliateSalesSummaryCount');
-    const summaryValue = document.getElementById('affiliateSalesSummaryValue');
-    const summaryCommission = document.getElementById('affiliateSalesSummaryCommission');
-    if (countEl) countEl.textContent = `${filteredSales.length} ${filteredSales.length === 1 ? 'venda' : 'vendas'} de ${selectedAffiliate.name}`;
-    if (summary) summary.style.display = 'grid';
-    if (summaryCount) summaryCount.textContent = String(filteredSales.length);
-    if (summaryValue) summaryValue.textContent = money(totalSalesValue);
-    if (summaryCommission) summaryCommission.textContent = money(totalCommission);
+    if (isAllAffiliates) {
+        const uniqueOrders = new Map();
+        salesForSelection.forEach(sale => {
+            const orderKey = String(sale.orderId || sale.externalReference || sale.id);
+            const existing = uniqueOrders.get(orderKey);
+            if (!existing || (existing.type === 'manager_commission' && sale.type === 'affiliate')) {
+                uniqueOrders.set(orderKey, sale);
+            }
+        });
+        const paidRevenue = [...uniqueOrders.values()]
+            .reduce((sum, sale) => sum + Number(sale.saleValue || 0), 0);
+        const pendingCommission = salesForSelection
+            .filter(sale => sale.status === 'pending')
+            .reduce((sum, sale) => sum + Number(sale.commissionAmount || 0), 0);
+        const paidCommission = salesForSelection
+            .filter(sale => sale.status === 'paid')
+            .reduce((sum, sale) => sum + Number(sale.commissionAmount || 0), 0);
+        if (summary) summary.style.display = 'none';
+        if (allSummary) allSummary.style.display = 'grid';
+        const setSummaryValue = (id, value) => {
+            const element = document.getElementById(id);
+            if (element) element.textContent = value;
+        };
+        setSummaryValue('affiliateSalesAllAffiliateCount', String(affiliatesData.length));
+        setSummaryValue('affiliateSalesAllOrderCount', String(uniqueOrders.size));
+        setSummaryValue('affiliateSalesAllRevenue', money(paidRevenue));
+        setSummaryValue('affiliateSalesAllPendingCommission', money(pendingCommission));
+        setSummaryValue('affiliateSalesAllPaidCommission', money(paidCommission));
+        if (countEl) countEl.textContent = `${filteredSales.length} registros de comissão de todos os afiliados`;
+    } else {
+        const totalSalesValue = filteredSales.reduce((sum, sale) => sum + Number(sale.saleValue || 0), 0);
+        const totalCommission = filteredSales.reduce((sum, sale) => sum + Number(sale.commissionAmount || 0), 0);
+        const summaryCount = document.getElementById('affiliateSalesSummaryCount');
+        const summaryValue = document.getElementById('affiliateSalesSummaryValue');
+        const summaryCommission = document.getElementById('affiliateSalesSummaryCommission');
+        if (countEl) countEl.textContent = `${filteredSales.length} ${filteredSales.length === 1 ? 'venda' : 'vendas'} de ${selectedAffiliate.name}`;
+        if (summary) summary.style.display = 'grid';
+        if (allSummary) allSummary.style.display = 'none';
+        if (summaryCount) summaryCount.textContent = String(filteredSales.length);
+        if (summaryValue) summaryValue.textContent = money(totalSalesValue);
+        if (summaryCommission) summaryCommission.textContent = money(totalCommission);
+    }
 
     if (!filteredSales.length) {
         results.innerHTML = `<div class="rounded-xl border border-dashed border-gray-200 py-8 text-center text-sm text-gray-500">
-            ${search ? 'Nenhuma venda corresponde à busca.' : 'Nenhuma venda encontrada para este afiliado com o status selecionado.'}
+            ${search ? 'Nenhuma venda corresponde à busca.' : isAllAffiliates ? 'Nenhuma venda encontrada com o status selecionado.' : 'Nenhuma venda encontrada para este afiliado com o status selecionado.'}
         </div>`;
         return;
     }
@@ -11335,6 +11462,7 @@ function renderAffiliateSalesTable() {
     results.innerHTML = filteredSales.map(sale => {
         const saleStatus = String(sale.status || '').toLowerCase();
         const statusLabel = saleStatus === 'paid' ? 'Paga' : saleStatus === 'pending' ? 'Pendente' : (sale.status || 'Sem status');
+        const saleAffiliate = affiliatesById.get(sale.affiliateId);
         const statusBadge = saleStatus === 'paid'
             ? '<span class="rounded-full bg-green-100 px-2.5 py-1 text-xs font-semibold text-green-800">Paga</span>'
             : saleStatus === 'pending'
@@ -11347,6 +11475,7 @@ function renderAffiliateSalesTable() {
                     <div class="min-w-0">
                         <h4 class="font-semibold text-gray-900">${escapeHtml(sale.customerName || sale.customerEmail || 'Cliente não informado')}</h4>
                         ${sale.customerName && sale.customerEmail ? `<p class="mt-0.5 truncate text-xs text-gray-500">${escapeHtml(sale.customerEmail)}</p>` : ''}
+                        ${isAllAffiliates ? `<p class="mt-1 text-xs font-medium text-indigo-700">Afiliado: ${escapeHtml(saleAffiliate?.name || saleAffiliate?.email || 'Não identificado')}</p>` : ''}
                     </div>
                     <div class="flex items-center gap-2">
                         ${statusBadge}
@@ -12189,7 +12318,11 @@ document.addEventListener('DOMContentLoaded', () => {
     
     if (affiliateFilter) {
         affiliateFilter.addEventListener('change', () => {
-            loadAffiliateSales(affiliateFilter.value);
+            if (affiliateFilter.value === 'all') {
+                loadAllAffiliateSales();
+            } else {
+                loadAffiliateSales(affiliateFilter.value);
+            }
         });
     }
     
@@ -12205,7 +12338,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (refreshSales) {
         refreshSales.addEventListener('click', () => {
-            loadAffiliateSales(affiliateFilter?.value, { force: true });
+            if (affiliateFilter?.value === 'all') {
+                loadAllAffiliateSales({ force: true });
+            } else {
+                loadAffiliateSales(affiliateFilter?.value, { force: true });
+            }
         });
     }
 });

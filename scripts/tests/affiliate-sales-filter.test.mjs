@@ -41,6 +41,8 @@ function createHarness() {
         document,
         affiliateSalesCache: new Map(),
         affiliateSalesPending: new Map(),
+        ALL_AFFILIATE_SALES_KEY: '__all_affiliates__',
+        affiliateSalesAllLoadError: false,
         affiliatesData: [
             { id: 'a1', name: 'Zeta', email: 'zeta@example.com' },
             { id: 'a2', name: 'Ana', email: 'ana@example.com' },
@@ -54,6 +56,7 @@ function createHarness() {
                 saleValue: 90,
                 commissionRate: 10,
                 commissionAmount: 9,
+                orderId: 'order-1',
                 saleType: 'event',
                 status: 'pending',
                 createdAt: new Date('2026-10-14T12:00:00Z'),
@@ -66,6 +69,7 @@ function createHarness() {
                 saleValue: 100,
                 commissionRate: 10,
                 commissionAmount: 10,
+                orderId: 'order-2',
                 saleType: 'product',
                 status: 'paid',
                 createdAt: new Date('2026-10-13T12:00:00Z'),
@@ -78,9 +82,24 @@ function createHarness() {
                 saleValue: 50,
                 commissionRate: 10,
                 commissionAmount: 5,
+                orderId: 'order-3',
                 saleType: 'product',
                 status: 'pending',
                 createdAt: new Date('2026-10-15T12:00:00Z'),
+            },
+            {
+                id: 'sale-b-manager',
+                affiliateId: 'a2',
+                customerName: 'Cliente Alfa',
+                productName: 'TREINO FREITAS',
+                saleValue: 90,
+                commissionRate: 2,
+                commissionAmount: 1.8,
+                orderId: 'order-1',
+                type: 'manager_commission',
+                saleType: 'event',
+                status: 'pending',
+                createdAt: new Date('2026-10-14T12:00:00Z'),
             },
         ],
     });
@@ -101,8 +120,9 @@ test('a lista começa vazia até o administrador escolher um afiliado', () => {
 
     assert.match(document.getElementById('affiliateSalesResults').innerHTML, /Escolha um afiliado/);
     assert.equal(document.getElementById('affiliateSalesSummary').style.display, 'none');
+    assert.equal(document.getElementById('affiliateSalesAllSummary').style.display, 'none');
     assert.match(html, /<option value="">Selecione um afiliado<\/option>/);
-    assert.doesNotMatch(html, /<option value="all">Todos os afiliados<\/option>/);
+    assert.match(html, /<option value="all">Todos os afiliados<\/option>/);
 });
 
 test('a seleção mostra somente as vendas do afiliado e respeita status e busca', () => {
@@ -111,6 +131,7 @@ test('a seleção mostra somente as vendas do afiliado e respeita status e busca
     context.populateAffiliateFilter();
 
     assert.deepEqual(affiliateSelect.options.map(option => option.value), ['a2', 'a1']);
+    assert.match(source, /select\.innerHTML = '<option value="">Selecione um afiliado<\/option><option value="all">Todos os afiliados<\/option>'/);
     affiliateSelect.value = 'a1';
     document.getElementById('affiliateSalesStatusFilter').value = 'pending';
     document.getElementById('affiliateSalesSearch').value = 'treino';
@@ -123,6 +144,36 @@ test('a seleção mostra somente as vendas do afiliado e respeita status e busca
     assert.equal(document.getElementById('affiliateSalesSummaryCount').textContent, '1');
     assert.equal(document.getElementById('affiliateSalesSummaryValue').textContent, 'R$ 90,00');
     assert.equal(document.getElementById('affiliateSalesSummaryCommission').textContent, 'R$ 9,00');
+});
+
+test('Todos consolida afiliados, evita duplicar o faturamento do mesmo pedido e separa comissões', () => {
+    const { context, document } = createHarness();
+    const affiliateSelect = document.getElementById('affiliateSalesFilter');
+    context.populateAffiliateFilter();
+    affiliateSelect.value = 'all';
+    context.renderAffiliateSalesTable();
+
+    assert.equal(document.getElementById('affiliateSalesAllSummary').style.display, 'grid');
+    assert.equal(document.getElementById('affiliateSalesSummary').style.display, 'none');
+    assert.equal(document.getElementById('affiliateSalesAllAffiliateCount').textContent, '2');
+    assert.equal(document.getElementById('affiliateSalesAllOrderCount').textContent, '3');
+    assert.equal(document.getElementById('affiliateSalesAllRevenue').textContent, 'R$ 240,00');
+    assert.equal(document.getElementById('affiliateSalesAllPendingCommission').textContent, 'R$ 15,80');
+    assert.equal(document.getElementById('affiliateSalesAllPaidCommission').textContent, 'R$ 10,00');
+    assert.match(document.getElementById('affiliateSalesResults').innerHTML, /Afiliado: Zeta/);
+    assert.match(document.getElementById('affiliateSalesResults').innerHTML, /Afiliado: Ana/);
+});
+
+test('Todos não mostra números parciais quando falha a consulta de um afiliado', () => {
+    const { context, document } = createHarness();
+    context.populateAffiliateFilter();
+    document.getElementById('affiliateSalesFilter').value = 'all';
+    context.affiliateSalesCache.delete('a2');
+    context.affiliateSalesAllLoadError = true;
+    context.renderAffiliateSalesTable();
+
+    assert.equal(document.getElementById('affiliateSalesAllSummary').style.display, 'none');
+    assert.match(document.getElementById('affiliateSalesResults').innerHTML, /não foi possível carregar todos os históricos/i);
 });
 
 test('a lista do afiliado selecionado é ordenada pela compra mais recente', () => {
@@ -148,6 +199,7 @@ function loaderHarness(getSnapshot) {
         document, window: { firebaseDb: {} }, console: { error() {} },
         affiliatesData: [], affiliateSalesData: [],
         affiliateSalesCache: new Map(), affiliateSalesPending: new Map(), affiliateSalesGeneration: 0,
+        ALL_AFFILIATE_SALES_KEY: '__all_affiliates__', affiliateSalesAllLoadError: false,
         renderAffiliateSalesTable() {}, updateAffiliateStats() {}, filterAffiliatesTable() {},
         firebase: async () => ({
             collection: (_, name) => name,
@@ -200,6 +252,19 @@ test('consultas concorrentes do mesmo afiliado compartilham uma única leitura',
     assert.equal(queries.length, 1);
     resolve({ forEach() {} });
     await Promise.all([first, second]);
+});
+
+test('Todos consulta cada afiliado com filtro próprio sem varrer a coleção inteira', async () => {
+    const { context, document, queries } = loaderHarness();
+    context.affiliatesData = [{ id: 'a1' }, { id: 'a2' }];
+    document.getElementById('affiliateSalesFilter').value = 'all';
+
+    assert.equal(await context.loadAllAffiliateSales(), true);
+    assert.deepEqual(queries.map(query => [query.field, query.value]), [
+        ['affiliateId', 'a1'],
+        ['affiliateId', 'a2'],
+    ]);
+    assert.equal(context.affiliateSalesCache.size, 2);
 });
 
 test('falha não faz varredura global e permite tentar novamente', async () => {

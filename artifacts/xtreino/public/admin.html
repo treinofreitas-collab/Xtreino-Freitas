@@ -947,7 +947,7 @@
                                 <span class="mr-2">💰</span>
                                 Vendas e Comissões
                             </h3>
-                            <p class="mt-1 text-xs text-gray-500">A consulta das vendas só acontece ao selecionar um afiliado; a lista fica em cache nesta sessão.</p>
+                            <p class="mt-1 text-xs text-gray-500">Selecione um afiliado para ver o histórico individual ou “Todos os afiliados” para consolidar os resultados.</p>
                         </div>
                         <span id="affiliateSalesCount" class="text-xs text-gray-500">Selecione um afiliado</span>
                     </div>
@@ -956,6 +956,7 @@
                             <span class="mb-1 block text-xs font-medium text-gray-600">Afiliado</span>
                             <select id="affiliateSalesFilter" class="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm">
                                 <option value="">Selecione um afiliado</option>
+                                <option value="all">Todos os afiliados</option>
                             </select>
                         </label>
                         <label>
@@ -992,6 +993,28 @@
                     <div class="rounded-lg border border-purple-100 bg-purple-50 p-3">
                         <span class="block text-xs text-purple-700">Comissões nesta lista</span>
                         <strong id="affiliateSalesSummaryCommission" class="mt-1 block text-lg text-purple-900">R$ 0,00</strong>
+                    </div>
+                </div>
+                <div id="affiliateSalesAllSummary" class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" style="display:none">
+                    <div class="rounded-lg border border-indigo-100 bg-indigo-50 p-3">
+                        <span class="block text-xs text-indigo-700">Afiliados</span>
+                        <strong id="affiliateSalesAllAffiliateCount" class="mt-1 block text-lg text-indigo-900">0</strong>
+                    </div>
+                    <div class="rounded-lg border border-blue-100 bg-blue-50 p-3">
+                        <span class="block text-xs text-blue-700">Vendas pagas</span>
+                        <strong id="affiliateSalesAllOrderCount" class="mt-1 block text-lg text-blue-900">0</strong>
+                    </div>
+                    <div class="rounded-lg border border-cyan-100 bg-cyan-50 p-3">
+                        <span class="block text-xs text-cyan-700">Faturamento pago</span>
+                        <strong id="affiliateSalesAllRevenue" class="mt-1 block text-lg text-cyan-900">R$ 0,00</strong>
+                    </div>
+                    <div class="rounded-lg border border-amber-100 bg-amber-50 p-3">
+                        <span class="block text-xs text-amber-700">Comissões pendentes</span>
+                        <strong id="affiliateSalesAllPendingCommission" class="mt-1 block text-lg text-amber-900">R$ 0,00</strong>
+                    </div>
+                    <div class="rounded-lg border border-emerald-100 bg-emerald-50 p-3">
+                        <span class="block text-xs text-emerald-700">Comissões pagas</span>
+                        <strong id="affiliateSalesAllPaidCommission" class="mt-1 block text-lg text-emerald-900">R$ 0,00</strong>
                     </div>
                 </div>
 
@@ -1982,7 +2005,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="js/admin-read-control.js"></script>
     <script src="js/brasilia-time.js?v=brasilia-schedule-1"></script>
-    <script src="admin.js?v=modo-liga-spec-hours-01-02-2"></script>
+    <script src="admin.js?v=affiliate-all-sales-summary-1"></script>
     <script type="module" src="js/admin-market-reports.mjs"></script>
 
     <!-- Sidebar / Page Router -->
