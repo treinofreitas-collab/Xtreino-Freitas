@@ -15,6 +15,7 @@ const {
   calculateCommissionCents,
   normalizeRole,
   safeEventPrice,
+  sellerSlotHasPassed,
   sellerCentralAction,
   settleSellerPayment,
 } = require("./seller-central");
@@ -441,6 +442,13 @@ test("seller hour lookup includes only configured public slots that remain avail
     }),
     error => error.statusCode === 400 && /quantidade/.test(error.message),
   );
+});
+
+test("seller hours expire after the start minute in Brasília time", () => {
+  assert.equal(sellerSlotHasPassed("2026-12-12", "19:00", new Date("2026-12-12T22:00:59.000Z")), false);
+  assert.equal(sellerSlotHasPassed("2026-12-12", "19:00", new Date("2026-12-12T22:01:00.000Z")), true);
+  assert.equal(sellerSlotHasPassed("2026-12-12", "18:00", new Date("2026-12-12T22:00:00.000Z")), true);
+  assert.equal(sellerSlotHasPassed("2026-12-13", "00:00", new Date("2026-12-12T22:01:00.000Z")), false);
 });
 
 test("booking order repeats one team name for every vacancy and uses the seller account email for Pix", async () => {

@@ -15605,6 +15605,33 @@ function sellerCentralDateKey(value) {
     return `${values.year}-${values.month}-${values.day}`;
 }
 
+function sellerSaoPauloDateTime(referenceTime = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    }).formatToParts(referenceTime);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return {
+        date: `${values.year}-${values.month}-${values.day}`,
+        hour: Number(values.hour),
+        minute: Number(values.minute),
+    };
+}
+
+function sellerHourHasPassed(date, hourValue, currentTime = sellerSaoPauloDateTime()) {
+    const match = String(hourValue || '').match(/^\s*(\d{1,2})/);
+    const hour = match ? Number(match[1]) : NaN;
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) return true;
+    if (date < currentTime.date) return true;
+    if (date > currentTime.date) return false;
+    return hour < currentTime.hour || (hour === currentTime.hour && currentTime.minute >= 1);
+}
+
 function sellerCentralLabel(status) {
     const labels = {
         paid: 'Pago', pending: 'Pendente', creating: 'Preparando Pix',
@@ -16031,7 +16058,9 @@ async function loadSellerAvailableHours(item) {
             || date !== item.querySelector('[data-field="date"]')?.value
             || quantity !== Math.max(1, Math.floor(Number(item.querySelector('[data-field="quantity"]')?.value) || 1))) return;
         const hours = Array.isArray(result.hours) ? result.hours : [];
-        hoursList.innerHTML = hours.map(hour => {
+        const currentTime = sellerSaoPauloDateTime();
+        const selectableHours = hours.filter(hour => !sellerHourHasPassed(date, hour, currentTime));
+        hoursList.innerHTML = selectableHours.map(hour => {
             const value = String(hour);
             const hourNumber = Number(value.split(':')[0]);
             const label = hourNumber === 0 ? '00h' : `${hourNumber}h`;
@@ -16041,13 +16070,38 @@ async function loadSellerAvailableHours(item) {
                 : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50';
             return `<button type="button" data-field="hour" data-hour="${sellerCentralEscape(value)}" aria-pressed="${selected}" class="w-full whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${stateClasses}">${sellerCentralEscape(label)}</button>`;
         }).join('');
-        if (!hours.length) hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Nenhum horário disponível nesta data.</p>';
+        if (!selectableHours.length) hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Nenhum horário disponível nesta data.</p>';
         updateSellerOrderSummary();
     } catch (error) {
         if (!item.isConnected || requestId !== Number(item.dataset.availabilityRequestId)) return;
         hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-rose-600">Não foi possível verificar os horários.</p>';
         sellerCentralNotice(error.message || 'Não foi possível verificar os horários disponíveis.', 'error');
     }
+}
+
+function expirePassedSellerHours() {
+    if (document.hidden) return;
+    const currentTime = sellerSaoPauloDateTime();
+    let changed = false;
+    for (const item of sellerOrderItemElements()) {
+        const date = item.querySelector('[data-field="date"]')?.value || '';
+        const hoursList = item.querySelector('[data-hours-list]');
+        if (!date || !hoursList) continue;
+        const expiredButtons = [...hoursList.querySelectorAll('[data-field="hour"]')]
+            .filter(button => sellerHourHasPassed(date, button.dataset.hour, currentTime));
+        if (!expiredButtons.length) continue;
+        expiredButtons.forEach(button => button.remove());
+        if (!hoursList.querySelector('[data-field="hour"]')) {
+            hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Nenhum horário restante para esta data.</p>';
+        }
+        changed = true;
+    }
+    if (changed) updateSellerOrderSummary();
+}
+
+function startSellerHourExpiryWatcher() {
+    if (window._sellerHourExpiryWatcher) return;
+    window._sellerHourExpiryWatcher = window.setInterval(expirePassedSellerHours, 5000);
 }
 
 function collectSellerOrderItems() {
@@ -16712,6 +16766,7 @@ async function bindSellerCentralForms() {
     const orderForm = document.getElementById('sellerOrderForm');
     const itemContainer = document.getElementById('sellerOrderItems');
     const addItemButton = document.getElementById('sellerAddOrderItem');
+    if (orderForm) startSellerHourExpiryWatcher();
     if (itemContainer && !itemContainer.dataset.bound) {
         itemContainer.dataset.bound = 'true';
         if (!sellerOrderItemElements().length) addSellerOrderItem();

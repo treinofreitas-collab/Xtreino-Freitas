@@ -81,15 +81,38 @@ function validDate(value) {
     && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 }
 
-function todayInSaoPaulo() {
+function saoPauloDateTime(referenceTime = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(referenceTime);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    hour: Number(values.hour),
+    minute: Number(values.minute),
+  };
+}
+
+function todayInSaoPaulo() {
+  return saoPauloDateTime().date;
+}
+
+function sellerSlotHasPassed(date, hourValue, referenceTime = new Date()) {
+  const match = String(hourValue ?? "").match(/^\s*(\d{1,2})(?:(?:\s*h)|:00)?\s*$/i);
+  const slotHour = match ? Number(match[1]) : NaN;
+  if (!Number.isInteger(slotHour) || slotHour < 0 || slotHour > 23) {
+    fail("Selecione um horário válido.");
+  }
+  const current = saoPauloDateTime(referenceTime);
+  if (date < current.date) return true;
+  if (date > current.date) return false;
+  return slotHour < current.hour || (slotHour === current.hour && current.minute >= 1);
 }
 
 function safeEventPrice(event) {
@@ -265,8 +288,12 @@ async function sellerAvailableHours(db, uid, body) {
     });
     Object.assign(availableByHour, availability.availabilityByHour);
   }
+  const currentTime = new Date();
   return {
-    hours: candidateHours.filter(hour => availableByHour[String(hour).padStart(2, "0")] === true),
+    hours: candidateHours.filter(hour => (
+      availableByHour[String(hour).padStart(2, "0")] === true
+      && !sellerSlotHasPassed(date, hour, currentTime)
+    )),
   };
 }
 
@@ -293,6 +320,7 @@ async function normalizeSellerBookingItems(db, body) {
   const items = [];
   const seenSlots = new Set();
   let totalQuantity = 0;
+  const currentTime = new Date();
   for (const [index, requested] of requestedItems.entries()) {
     const eventId = safeText(requested?.eventId, 160, "Evento", { required: true });
     if (eventId.includes("/")) fail("Evento inválido.");
@@ -317,6 +345,9 @@ async function normalizeSellerBookingItems(db, body) {
       fail(`Selecione uma data válida de hoje ou futura para “${event.name || eventId}”.`);
     }
     const hour = normalizeHour(requested.hour);
+    if (sellerSlotHasPassed(date, hour, currentTime)) {
+      fail(`O horário ${Number(hour.slice(0, 2))}h já passou para esta data. Selecione outro horário.`);
+    }
     const category = eventCategory(event, requested.category);
     const slotKey = JSON.stringify([eventId, date, hour]);
     if (seenSlots.has(slotKey)) {
@@ -1828,6 +1859,7 @@ module.exports = {
   normalizeRole,
   safeEventPrice,
   settleSellerPayment,
+  sellerSlotHasPassed,
   sellerCentralAction,
   toCents,
 };

@@ -131,7 +131,7 @@ test('venda de vendedor agrupa itens em uma cobrança e consulta horários para 
     assert.match(adminPageSource, /id="sellerCustomerPhone"[^>]*required/);
     assert.match(adminPageSource, /id="sellerOrderItems"/);
     assert.match(adminPageSource, /id="sellerAddOrderItem"[^>]*type="button"/);
-    assert.match(adminPageSource, /admin\.js\?v=seller-dashboard-retry-1/);
+    assert.match(adminPageSource, /admin\.js\?v=affiliate-all-sales-summary-1-seller-hour-expiry-1/);
     assert.doesNotMatch(adminPageSource, /sellerCustomerEmail|sellerTeamNames|Jogador ou equipe por vaga/);
     assert.match(adminPageSource, /o e-mail cadastrado na conta do vendedor/);
     assert.match(source, /sellerCentralRequest\('seller-available-hours'/);
@@ -145,6 +145,9 @@ test('venda de vendedor agrupa itens em uma cobrança e consulta horários para 
     assert.match(source, /hourButton\.setAttribute\('aria-pressed'/);
     assert.match(source, /grid max-h-28 gap-1[^>]*grid-template-columns: repeat\(auto-fill, minmax\(56px, 1fr\)\)/);
     assert.match(source, /whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium/);
+    assert.match(source, /function sellerHourHasPassed\(/);
+    assert.match(source, /timeZone: 'America\/Sao_Paulo'/);
+    assert.match(source, /window\.setInterval\(expirePassedSellerHours, 5000\)/);
     assert.match(source, /hourNumber === 0 \? '00h' : `\$\{hourNumber\}h`/);
     assert.match(source, /async function sellerCentralDashboardRequest\(\)[\s\S]*?setTimeout\(resolve, 600\)[\s\S]*?sellerCentralRequest\('seller-dashboard'\)/);
     assert.match(source, /sellerCentralState\.self = await sellerCentralDashboardRequest\(\)/);
@@ -155,5 +158,7 @@ test('venda de vendedor agrupa itens em uma cobrança e consulta horários para 
     assert.match(sellerCentralSource, /Array\.isArray\(body\.items\)/);
     assert.match(sellerCentralSource, /no máximo \$\{MAX_SELLER_QUANTITY\} vagas no total/);
     assert.match(sellerCentralSource, /Array\.from\(\{ length: 10 \}.*index \+ 14/s);
+    assert.match(sellerCentralSource, /sellerSlotHasPassed\(date, hour, currentTime\)/);
+    assert.match(sellerCentralSource, /já passou para esta data/);
     assert.match(sellerCentralSource, /payerEmail: validEmail\(user\.email \|\| profile\.email/);
 });
