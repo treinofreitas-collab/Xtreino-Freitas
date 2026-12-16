@@ -135,7 +135,9 @@ function paint(container, rows, onRefresh, linkLabel = null) {
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
             link.className = 'inline-flex items-center justify-center px-4 py-2 rounded-lg bg-teal-600 text-white font-semibold text-sm hover:bg-teal-700';
-            link.textContent = linkLabel || `Acessar ${row.label || 'evento'} — ${row.schedule}`;
+            link.textContent = linkLabel
+                ? linkLabel.replaceAll('XXH', row.schedule)
+                : `GRUPO DE ID E SENHA - ${row.schedule}`;
             link.onclick = event => {
                 if (Date.now() >= Date.parse(row.expiresAt) || uid !== window.firebaseAuth?.currentUser?.uid) {
                     event.preventDefault();
@@ -148,6 +150,81 @@ function paint(container, rows, onRefresh, linkLabel = null) {
             validity.className = 'text-xs text-gray-500 text-center';
             validity.textContent = `Disponível até ${new Date(row.expiresAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })} às 00h01 (Brasília).`;
             container.append(validity);
+            const help = document.createElement('div');
+            help.className = 'mt-2 overflow-hidden rounded-xl border border-amber-200 bg-amber-50 p-3 shadow-sm';
+
+            const helpToggle = document.createElement('button');
+            helpToggle.type = 'button';
+            helpToggle.className = 'inline-flex w-full items-center gap-2 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-left text-xs font-extrabold leading-snug text-amber-950 shadow-sm transition hover:bg-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2';
+            helpToggle.textContent = '⚠️ CLIQUE AQUI CASO NÃO CONSIGA ENTRAR NO GRUPO';
+            helpToggle.setAttribute('aria-expanded', 'false');
+
+            const helpPanel = document.createElement('div');
+            helpPanel.className = 'hidden mt-2 rounded-lg border border-amber-100 bg-white/70 p-3';
+
+            const instructions = document.createElement('p');
+            instructions.className = 'text-xs leading-relaxed text-amber-950';
+            instructions.textContent = 'Se sua conta foi banida do grupo ou você não consegue entrar, envie o link para alguém do seu time entrar no grupo e receber as informações da sala.';
+
+            const copyButton = document.createElement('button');
+            copyButton.type = 'button';
+            copyButton.className = 'mt-2 inline-flex items-center rounded-md bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2';
+            copyButton.textContent = 'Copiar link';
+
+            const copyStatus = document.createElement('p');
+            copyStatus.className = 'mt-2 text-xs text-teal-800';
+            copyStatus.setAttribute('role', 'status');
+            copyStatus.setAttribute('aria-live', 'polite');
+
+            const manualCopyInput = document.createElement('textarea');
+            manualCopyInput.className = 'hidden mt-2 w-full rounded-md border border-amber-300 bg-white p-2 text-xs text-gray-700';
+            manualCopyInput.value = row.url;
+            manualCopyInput.readOnly = true;
+            manualCopyInput.setAttribute('aria-label', 'Link para compartilhar com alguém do seu time');
+
+            helpToggle.addEventListener('click', () => {
+                const expanded = helpToggle.getAttribute('aria-expanded') === 'true';
+                helpToggle.setAttribute('aria-expanded', String(!expanded));
+                helpPanel.classList.toggle('hidden', expanded);
+            });
+
+            copyButton.addEventListener('click', async () => {
+                if (uid !== window.firebaseAuth?.currentUser?.uid) {
+                    container.textContent = messages.not_authorized;
+                    return;
+                }
+                if (currentAccess(row).status !== 'available') {
+                    paint(container, rows, onRefresh, linkLabel);
+                    return;
+                }
+
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(row.url);
+                    } else {
+                        const input = document.createElement('textarea');
+                        input.value = row.url;
+                        input.setAttribute('readonly', '');
+                        input.style.position = 'fixed';
+                        input.style.opacity = '0';
+                        document.body.append(input);
+                        input.select();
+                        const copied = document.execCommand('copy');
+                        input.remove();
+                        if (!copied) throw new Error('A cópia automática não está disponível.');
+                    }
+                    copyStatus.textContent = 'Link copiado. Envie para alguém do seu time.';
+                } catch {
+                    manualCopyInput.classList.remove('hidden');
+                    manualCopyInput.focus();
+                    manualCopyInput.select();
+                    copyStatus.textContent = 'Não foi possível copiar automaticamente. Copie o link abaixo e envie para alguém do seu time.';
+                }
+            });
+
+            helpPanel.append(instructions, copyButton, copyStatus, manualCopyInput);
+            help.append(helpToggle, helpPanel);
+            container.append(help);
         } else {
             const text = document.createElement('p');
             text.className = 'text-xs text-gray-500';
@@ -155,8 +232,8 @@ function paint(container, rows, onRefresh, linkLabel = null) {
             container.append(text);
         }
     }
-    const hasNonExpiredAccess = current.some(row => row.status !== 'expired');
-    if (onRefresh && hasNonExpiredAccess) retry(container, onRefresh);
+    const hasRetryableAccess = current.some(row => row.status !== 'available' && row.status !== 'expired');
+    if (onRefresh && hasRetryableAccess) retry(container, onRefresh);
     const deadlines = current.filter(row => row.status === 'available').map(row => Date.parse(row.expiresAt));
     if (deadlines.length) {
         const timer = setTimeout(() => {

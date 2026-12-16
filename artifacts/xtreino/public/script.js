@@ -9648,7 +9648,7 @@ function showSlotConfirmationModal(slots, eventName, isLiga, eventId, groupLink,
         const target = div.querySelector('#confirmedEventAccessLinks');
         import('./js/event-access-client.mjs')
             .then(({ mountReferenceAccess }) => mountReferenceAccess(target, accessReference, {
-                linkLabel: 'ACESSAR GRUPO DE ID E SENHA',
+                linkLabel: 'GRUPO DE ID E SENHA - XXH',
             }))
             .catch(() => {
                 if (target?.isConnected) target.textContent = 'Sua vaga está confirmada. Consulte o link em Minha conta > Pedidos.';

@@ -113,7 +113,7 @@ test('responses arriving after expiry never expose a URL and missing expiry is r
 });
 
 function fakeContainer() {
-    const element = { children: [], isConnected: true, append(child) { this.children.push(child); },
+    const element = { children: [], isConnected: true, append(...children) { this.children.push(...children); },
         replaceChildren() { this.children = []; this._text = ''; } };
     Object.defineProperty(element, 'textContent', {
         get() { return this._text || ''; },
@@ -122,19 +122,141 @@ function fakeContainer() {
     return element;
 }
 
-test('confirmation can use a group-oriented label while the default remains event-specific', async t => {
+function fakeElement(tag) {
+    const attributes = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const element = {
+        tag,
+        children: [],
+        listeners,
+        style: {},
+        append(...children) { this.children.push(...children); },
+        addEventListener(type, callback) { listeners.set(type, callback); },
+        getAttribute(name) { return attributes.get(name) ?? null; },
+        setAttribute(name, value) { attributes.set(name, String(value)); },
+        focus() { this.focused = true; },
+        remove() { this.removed = true; },
+        select() { this.selected = true; },
+    };
+    Object.defineProperty(element, 'className', {
+        get() { return [...classes].join(' '); },
+        set(value) {
+            classes.clear();
+            String(value || '').split(/\s+/).filter(Boolean).forEach(name => classes.add(name));
+        },
+    });
+    element.classList = {
+        add: (...names) => names.forEach(name => classes.add(name)),
+        remove: (...names) => names.forEach(name => classes.delete(name)),
+        contains: name => classes.has(name),
+        toggle(name, force) {
+            const shouldAdd = force === undefined ? !classes.has(name) : Boolean(force);
+            if (shouldAdd) classes.add(name);
+            else classes.delete(name);
+            return shouldAdd;
+        },
+    };
+    return element;
+}
+
+function fakeDocument() {
+    return {
+        createElement: fakeElement,
+        body: { append() {} },
+        execCommand: () => false,
+    };
+}
+
+function setClipboard(t, writeText) {
+    const oldDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { writeText } },
+    });
+    t.after(() => {
+        if (oldDescriptor) Object.defineProperty(globalThis, 'navigator', oldDescriptor);
+        else delete globalThis.navigator;
+    });
+}
+
+test('confirmation and account links show group access with the reserved hour', async t => {
     const oldDocument = globalThis.document;
-    globalThis.document = { createElement: tag => ({ tag }) };
+    globalThis.document = fakeDocument();
     t.after(() => { globalThis.document = oldDocument; });
     setup(t, async () => ({ access: [available('a')] }));
 
     const confirmation = fakeContainer();
-    await mountReferenceAccess(confirmation, 'confirmation', { linkLabel: 'ACESSAR GRUPO DE ID E SENHA' });
-    assert.equal(confirmation.children.find(child => child.tag === 'a').textContent, 'ACESSAR GRUPO DE ID E SENHA');
+    await mountReferenceAccess(confirmation, 'confirmation', { linkLabel: 'GRUPO DE ID E SENHA - XXH' });
+    assert.equal(confirmation.children.find(child => child.tag === 'a').textContent, 'GRUPO DE ID E SENHA - 19h');
 
     const account = fakeContainer();
     await mountReferenceAccess(account, 'account');
-    assert.equal(account.children.find(child => child.tag === 'a').textContent, 'Acessar evento — 19h');
+    assert.equal(account.children.find(child => child.tag === 'a').textContent, 'GRUPO DE ID E SENHA - 19h');
+});
+
+test('available group link offers help and copies the invite for a teammate', async t => {
+    const oldDocument = globalThis.document;
+    globalThis.document = fakeDocument();
+    t.after(() => { globalThis.document = oldDocument; });
+    const copied = [];
+    setClipboard(t, async value => copied.push(value));
+    setup(t, async () => ({ access: [available('a')] }));
+
+    const container = fakeContainer();
+    await mountReferenceAccess(container, 'account');
+    const help = container.children.find(child => child.tag === 'div');
+    const toggle = help.children.find(child => child.tag === 'button');
+    const panel = help.children.find(child => child.tag === 'div');
+    const copyButton = panel.children.find(child => child.tag === 'button');
+    const status = panel.children.find(child => child.tag === 'p' && child.getAttribute('role') === 'status');
+
+    assert.equal(toggle.textContent, '⚠️ CLIQUE AQUI CASO NÃO CONSIGA ENTRAR NO GRUPO');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    toggle.listeners.get('click')();
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(panel.classList.contains('hidden'), false);
+
+    await copyButton.listeners.get('click')();
+    assert.deepEqual(copied, ['https://example.test/19']);
+    assert.equal(status.textContent, 'Link copiado. Envie para alguém do seu time.');
+});
+
+test('clipboard denial reveals the authorized invite for manual copying', async t => {
+    const oldDocument = globalThis.document;
+    globalThis.document = fakeDocument();
+    t.after(() => { globalThis.document = oldDocument; });
+    setClipboard(t, async () => { throw new Error('Clipboard indisponível.'); });
+    setup(t, async () => ({ access: [available('a')] }));
+
+    const container = fakeContainer();
+    await mountReferenceAccess(container, 'account');
+    const help = container.children.find(child => child.tag === 'div');
+    const panel = help.children.find(child => child.tag === 'div');
+    const copyButton = panel.children.find(child => child.tag === 'button');
+    const status = panel.children.find(child => child.tag === 'p' && child.getAttribute('role') === 'status');
+    const manualCopyInput = panel.children.find(child => child.tag === 'textarea');
+
+    await copyButton.listeners.get('click')();
+    assert.equal(manualCopyInput.value, 'https://example.test/19');
+    assert.equal(manualCopyInput.classList.contains('hidden'), false);
+    assert.equal(manualCopyInput.selected, true);
+    assert.match(status.textContent, /Copie o link abaixo/);
+});
+
+test('accounts without an authorized link cannot copy or share it from the card', async t => {
+    const oldDocument = globalThis.document;
+    globalThis.document = fakeDocument();
+    t.after(() => { globalThis.document = oldDocument; });
+    setup(t, async () => ({
+        access: [{ registrationId: 'a', status: 'not_authorized', schedule: '19h' }],
+    }));
+
+    const container = fakeContainer();
+    await mountReferenceAccess(container, 'account');
+    assert.ok(container.children.some(child => child.textContent?.includes('Link não disponível para esta conta.')));
+    assert.ok(!container.children.some(child => child.textContent === 'CLIQUE AQUI CASO NÃO CONSIGA ENTRAR NO GRUPO'));
+    assert.ok(!container.children.some(child => child.textContent === 'Copiar link'));
 });
 
 test('an open modal loses expired links locally without polling; future bookings stay available', async t => {
@@ -144,20 +266,20 @@ test('an open modal loses expired links locally without polling; future bookings
     t.mock.method(globalThis, 'setTimeout', (callback, delay) => { const timer = { callback, delay, unref() {} }; timers.push(timer); return timer; });
     t.mock.method(globalThis, 'clearTimeout', () => {});
     const oldDocument = globalThis.document;
-    globalThis.document = { createElement: tag => ({ tag }) };
+    globalThis.document = fakeDocument();
     t.after(() => { globalThis.document = oldDocument; });
     const calls = setup(t, async () => ({ access: [
         { ...available('a'), eventDate: '2026-11-11', expiresAt: '2026-11-12T03:01:00Z' },
         { ...available('b'), eventDate: '2026-11-12', expiresAt: '2026-11-13T03:01:00Z' },
     ] }));
     const container = fakeContainer();
-    await mountReferenceAccess(container, 'event_one', { linkLabel: 'ACESSAR GRUPO DE ID E SENHA' });
+    await mountReferenceAccess(container, 'event_one', { linkLabel: 'GRUPO DE ID E SENHA - XXH' });
     assert.equal(container.children.filter(child => child.tag === 'a').length, 2);
-    assert.ok(container.children.filter(child => child.tag === 'a').every(link => link.textContent === 'ACESSAR GRUPO DE ID E SENHA'));
+    assert.ok(container.children.filter(child => child.tag === 'a').every(link => link.textContent === 'GRUPO DE ID E SENHA - 19h'));
     now += 1000;
     timers.find(timer => timer.delay === 1000).callback();
     assert.equal(container.children.filter(child => child.tag === 'a').length, 1);
-    assert.equal(container.children.find(child => child.tag === 'a').textContent, 'ACESSAR GRUPO DE ID E SENHA');
+    assert.equal(container.children.find(child => child.tag === 'a').textContent, 'GRUPO DE ID E SENHA - 19h');
     assert.ok(container.children.some(child => child.textContent?.includes('Link expirado')));
     assert.equal(calls.length, 1);
 });
@@ -168,7 +290,7 @@ test('a stale visible link cannot navigate after expiry even if a background tim
     t.mock.method(globalThis, 'setTimeout', () => ({ unref() {} }));
     t.mock.method(globalThis, 'clearTimeout', () => {});
     const oldDocument = globalThis.document;
-    globalThis.document = { createElement: tag => ({ tag }) };
+    globalThis.document = fakeDocument();
     t.after(() => { globalThis.document = oldDocument; });
     const calls = setup(t, async () => ({ access: [{ ...available('a'), expiresAt: '2026-11-12T03:01:00Z' }] }));
     const container = fakeContainer();
@@ -184,16 +306,20 @@ test('a stale visible link cannot navigate after expiry even if a background tim
     assert.equal(calls.length, 1);
 });
 
-test('expired reservations hide link refresh while pending review can still be retried', async t => {
+test('available and expired reservations hide link refresh while pending review can still be retried', async t => {
     const oldDocument = globalThis.document;
-    globalThis.document = { createElement: tag => ({ tag }) };
+    globalThis.document = fakeDocument();
     t.after(() => { globalThis.document = oldDocument; });
     setup(t, async body => ({
         access: [{
             registrationId: body.externalReference,
-            status: body.externalReference === 'expired' ? 'expired' : 'needs_review',
-            eventDate: '2026-06-23',
-            schedule: '21h',
+            ...(body.externalReference === 'active'
+                ? available('active')
+                : {
+                    status: body.externalReference === 'expired' ? 'expired' : 'needs_review',
+                    eventDate: '2026-06-23',
+                    schedule: '21h',
+                }),
         }],
     }));
 
@@ -201,6 +327,11 @@ test('expired reservations hide link refresh while pending review can still be r
     await mountReferenceAccess(expired, 'expired');
     assert.ok(expired.children.some(child => child.textContent?.includes('Link expirado')));
     assert.ok(!expired.children.some(child => child.tag === 'button' && child.textContent === 'Atualizar link'));
+
+    const availableLink = fakeContainer();
+    await mountReferenceAccess(availableLink, 'active');
+    assert.ok(availableLink.children.some(child => child.tag === 'a'));
+    assert.ok(!availableLink.children.some(child => child.tag === 'button' && child.textContent === 'Atualizar link'));
 
     const pendingReview = fakeContainer();
     await mountReferenceAccess(pendingReview, 'pending-review');
