@@ -6,9 +6,27 @@ const path = require("node:path");
 const firebase = require("./firebase-admin");
 
 let database;
+let sellerLogoTestMetadata = null;
+const sellerSpecTestBucket = {
+  name: "test-bucket",
+  file: path => ({
+    getMetadata: async () => {
+      if (!sellerLogoTestMetadata || sellerLogoTestMetadata.path !== path) {
+        throw Object.assign(new Error("Logo ausente no Storage de teste."), { code: 404 });
+      }
+      const { path: _path, ...metadata } = sellerLogoTestMetadata;
+      return [clone(metadata)];
+    },
+    exists: async () => [false],
+  }),
+};
 firebase.getAdmin = () => ({
   firestore: Object.assign(() => database, {
     FieldValue: { serverTimestamp: () => new Date("2026-11-30T12:00:00.000Z") },
+  }),
+  storage: () => ({
+    ...sellerSpecTestBucket,
+    bucket: () => sellerSpecTestBucket,
   }),
 });
 const {
@@ -906,6 +924,232 @@ test("seller dashboard automatically releases legacy commissions and repays refu
   assert.equal(database.read("seller_ledger/commission_released_commission-a").balanceAfterCents, 300);
   const refreshed = await sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" });
   assert.equal(refreshed.wallet.availableCents, 300);
+});
+
+test("seller Modo Liga logo uploads cannot be attached to other events", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-freitas": {
+      name: "XTreino Freitas", eventType: "xtreino-tokens",
+      status: "Aberto", entrada: "PAGO", preco: 1,
+    },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      fulfillment: "booking",
+      requestId: "seller_logo_request_123",
+      teamName: "Time Teste",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-freitas",
+        date: "2099-01-01",
+        hour: "14",
+        quantity: 1,
+        logoStoragePath: "profile-photos/vendor-a/team-logos/seller-modo-liga/seller_logo_request_123/0.png",
+      }],
+    }),
+    error => error.statusCode === 400 && /só pode ser enviada para vagas do Modo Liga/.test(error.message),
+  );
+});
+
+test("seller Modo Liga order rejects a missing uploaded logo object", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-liga": {
+      name: "XTreino Modo Liga", eventType: "modo-liga",
+      status: "Aberto", entrada: "PAGO", preco: 3,
+    },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      fulfillment: "booking",
+      requestId: "seller_logo_missing_123",
+      teamName: "Time Liga",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-liga",
+        date: "2099-01-01",
+        hour: "18",
+        quantity: 1,
+        logoStoragePath: "profile-photos/vendor-a/team-logos/seller-modo-liga/seller_logo_missing_123/0.png",
+        teamLogoUrl: "https://firebasestorage.googleapis.com/v0/b/test-bucket/o/profile-photos%2Fvendor-a%2Fteam-logos%2Fseller-modo-liga%2Fseller_logo_missing_123%2F0.png?alt=media&token=test",
+        modoLigaSpecLetter: "A",
+      }],
+    }),
+    error => error.statusCode === 409 && /não foi possível confirmar o arquivo da logo/i.test(error.message),
+  );
+});
+
+test("seller Modo Liga letter cannot be submitted without its logo", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-liga": {
+      name: "XTreino Modo Liga", eventType: "modo-liga",
+      status: "Aberto", entrada: "PAGO", preco: 3,
+    },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      fulfillment: "booking",
+      requestId: "seller_letter_without_logo_123",
+      teamName: "Time Liga",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-liga",
+        date: "2099-01-01",
+        hour: "18",
+        quantity: 1,
+        modoLigaSpecLetter: "A",
+      }],
+    }),
+    error => error.statusCode === 400 && /Envie a logo e escolha uma letra ou avatar disponível/.test(error.message),
+  );
+});
+
+test("seller Modo Liga letter is reserved in the same SPEC checkout as its uploaded logo", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-liga": {
+      name: "XTreino Modo Liga", eventType: "modo-liga",
+      status: "Aberto", entrada: "PAGO", preco: 3, vagas: 12,
+    },
+  });
+  const requestId = "seller_logo_ready_123";
+  const logoStoragePath = `profile-photos/vendor-a/team-logos/seller-modo-liga/${requestId}/0.png`;
+  const teamLogoUrl = `https://firebasestorage.googleapis.com/v0/b/test-bucket/o/${encodeURIComponent(logoStoragePath)}?alt=media&token=test`;
+  sellerLogoTestMetadata = {
+    path: logoStoragePath,
+    contentType: "image/png",
+    size: 128,
+    metadata: {
+      source: "seller-modo-liga-logo-request",
+      sellerUid: "vendor-a",
+      requestId,
+    },
+  };
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      id: 54322,
+      status: "pending",
+      point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
+    }),
+  });
+  try {
+    const result = await sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      requestId,
+      fulfillment: "booking",
+      teamName: "Time Liga",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-liga",
+        date: "2099-01-01",
+        hour: "18",
+        quantity: 1,
+        logoStoragePath,
+        teamLogoUrl,
+        modoLigaSpecLetter: "A",
+      }],
+    });
+    const order = database.read(`seller_orders/${result.reference}`);
+    const registration = database.read(`registrations/${result.reference}_1`);
+    const checkout = database.read(`purchase_checkouts/${result.reference}`);
+    assert.equal(order.items[0].modoLigaSpecLetter, "A");
+    assert.equal(registration.modoLigaSpecLetter, "A");
+    assert.equal(registration.teamLogoUrl, teamLogoUrl);
+    assert.equal(checkout.modoLigaSpecClaims[0].letter, "A");
+    assert.equal(database.read("modo_liga_spec_letter_locks/2099-01-01_18_A").status, "pending");
+  } finally {
+    global.fetch = originalFetch;
+    sellerLogoTestMetadata = null;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
+});
+
+test("seller Modo Liga avatar is reserved in the same SPEC checkout as its uploaded logo", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
+    "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
+    "adminEvents/event-liga": {
+      name: "XTreino Modo Liga", eventType: "modo-liga",
+      status: "Aberto", entrada: "PAGO", preco: 3, vagas: 12,
+    },
+  });
+  const requestId = "seller_avatar_ready_123";
+  const logoStoragePath = `profile-photos/vendor-a/team-logos/seller-modo-liga/${requestId}/0.png`;
+  const teamLogoUrl = `https://firebasestorage.googleapis.com/v0/b/test-bucket/o/${encodeURIComponent(logoStoragePath)}?alt=media&token=test`;
+  sellerLogoTestMetadata = {
+    path: logoStoragePath,
+    contentType: "image/png",
+    size: 128,
+    metadata: {
+      source: "seller-modo-liga-logo-request",
+      sellerUid: "vendor-a",
+      requestId,
+    },
+  };
+  const originalFetch = global.fetch;
+  const previousToken = process.env.MP_ACCESS_TOKEN;
+  const previousSecret = process.env.MP_WEBHOOK_SECRET;
+  process.env.MP_ACCESS_TOKEN = "test-access";
+  process.env.MP_WEBHOOK_SECRET = "test-webhook";
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      id: 54323,
+      status: "pending",
+      point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
+    }),
+  });
+  try {
+    const result = await sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      requestId,
+      fulfillment: "booking",
+      teamName: "Time Liga",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-liga",
+        date: "2099-01-01",
+        hour: "18",
+        quantity: 1,
+        logoStoragePath,
+        teamLogoUrl,
+        modoLigaSpecAvatar: "avatar:kelly",
+      }],
+    });
+    const order = database.read(`seller_orders/${result.reference}`);
+    const registration = database.read(`registrations/${result.reference}_1`);
+    const checkout = database.read(`purchase_checkouts/${result.reference}`);
+    assert.equal(order.items[0].modoLigaSpecAvatar, "avatar:kelly");
+    assert.equal(registration.modoLigaSpecAvatar, "avatar:kelly");
+    assert.equal(registration.modoLigaSpecLetter, undefined);
+    assert.equal(checkout.modoLigaSpecClaims[0].avatar, "avatar:kelly");
+    assert.equal(database.read("modo_liga_spec_letter_locks/2099-01-01_18_avatar-kelly").status, "pending");
+  } finally {
+    global.fetch = originalFetch;
+    sellerLogoTestMetadata = null;
+    if (previousToken === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = previousToken;
+    if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
+    else process.env.MP_WEBHOOK_SECRET = previousSecret;
+  }
 });
 
 test("seller Firestore rules keep financial collections private and server-write-only", () => {

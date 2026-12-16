@@ -3,6 +3,7 @@ const { getAdmin, verifyFirebaseUser } = require("./firebase-admin");
 const { checkAvailability } = require("./availability");
 const { preparePurchase, siteBaseUrl } = require("./purchase");
 const { jsonResponse, parseJsonBody } = require("./token-purchase");
+const { normalizeSpecAvatar, normalizeSpecLetter, objectPathFromUrl } = require("./modo-liga-spec");
 const {
   CAMP_SEASON_7_START_DATE,
   bookingExpiry,
@@ -250,6 +251,51 @@ function isModoLigaEvent(event, eventId) {
     });
 }
 
+function sellerModoLigaLogoPath(uid, value, expectedRequestId = "") {
+  const path = String(value || "").trim();
+  if (!path) return "";
+  const safeUid = String(uid || "").trim();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(safeUid)) return "";
+  const prefix = `profile-photos/${safeUid}/team-logos/seller-modo-liga/`;
+  if (!path.startsWith(prefix) || path.includes("\\") || path.includes("..")) return "";
+  const storedFile = path.slice(prefix.length);
+  const match = storedFile.match(/^([A-Za-z0-9_-]{12,80})\/\d{1,2}\.(?:png|jpe?g|webp)$/i);
+  return match && (!expectedRequestId || match[1] === expectedRequestId) ? path : "";
+}
+
+async function verifySellerModoLigaLogoObjects(admin, uid, requestId, items) {
+  const logoItems = items.filter(item => item.logoStoragePath);
+  const paths = [...new Set(logoItems.map(item => item.logoStoragePath))];
+  if (!paths.length) return;
+  const bucket = admin.storage().bucket();
+  for (const item of logoItems) {
+    if (objectPathFromUrl(item.teamLogoUrl, bucket.name) !== item.logoStoragePath) {
+      fail("O endereço da logo não corresponde ao arquivo enviado.", 403);
+    }
+  }
+  for (const path of paths) {
+    let metadata;
+    try {
+      [metadata] = await bucket.file(path).getMetadata();
+    } catch {
+      fail("Não foi possível confirmar o arquivo da logo. Selecione a imagem novamente.", 409);
+    }
+    const custom = metadata?.metadata || {};
+    const size = Number(metadata?.size);
+    const contentType = String(metadata?.contentType || "").split(";")[0].trim().toLowerCase();
+    if (
+      size < 1 ||
+      size > 10 * 1024 * 1024 ||
+      !["image/png", "image/jpeg", "image/webp"].includes(contentType) ||
+      custom.source !== "seller-modo-liga-logo-request" ||
+      custom.sellerUid !== uid ||
+      custom.requestId !== requestId
+    ) {
+      fail("O arquivo da logo não passou na validação. Envie a imagem novamente.", 409);
+    }
+  }
+}
+
 async function sellerAvailableHours(db, uid, body) {
   await requireSeller(db, uid, { active: true });
   const eventId = safeText(body.eventId, 160, "Evento", { required: true });
@@ -303,7 +349,7 @@ function normalizeHour(value) {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
-async function normalizeSellerBookingItems(db, body) {
+async function normalizeSellerBookingItems(db, body, uid) {
   const requestedItems = Array.isArray(body.items)
     ? body.items
     : [{
@@ -349,6 +395,38 @@ async function normalizeSellerBookingItems(db, body) {
       fail(`O horário ${Number(hour.slice(0, 2))}h já passou para esta data. Selecione outro horário.`);
     }
     const category = eventCategory(event, requested.category);
+    const isModoLiga = isModoLigaEvent(event, eventId);
+    const requestedLogoPath = safeText(requested.logoStoragePath, 500, "Logo do time");
+    const requestedLogoUrl = safeText(requested.teamLogoUrl, 2048, "Endereço da logo");
+    const requestedLetter = safeText(requested.modoLigaSpecLetter, 8, "Letra SPEC");
+    const requestedAvatar = safeText(requested.modoLigaSpecAvatar, 40, "Avatar SPEC");
+    const modoLigaSpecLetter = requestedLetter ? normalizeSpecLetter(requestedLetter) : "";
+    const modoLigaSpecAvatar = requestedAvatar ? normalizeSpecAvatar(requestedAvatar) : "";
+    const logoStoragePath = requestedLogoPath
+      ? sellerModoLigaLogoPath(uid, requestedLogoPath, String(body.requestId || ""))
+      : "";
+    if (requestedLogoPath && !logoStoragePath) {
+      fail("O arquivo de logo enviado não pertence a esta conta ou não é válido.", 403);
+    }
+    if (requestedLetter && !modoLigaSpecLetter) {
+      fail("Escolha uma única letra de A a Z para o SPEC.");
+    }
+    if (requestedAvatar && !modoLigaSpecAvatar) {
+      fail("Escolha um avatar SPEC válido.");
+    }
+    if (modoLigaSpecLetter && modoLigaSpecAvatar) {
+      fail("Escolha uma letra ou um avatar, não ambos.");
+    }
+    const modoLigaSpecSelection = modoLigaSpecLetter || modoLigaSpecAvatar;
+    if ((logoStoragePath || modoLigaSpecSelection || requestedLogoUrl) && !isModoLiga) {
+      fail("A logo só pode ser enviada para vagas do Modo Liga.");
+    }
+    if (Boolean(logoStoragePath) !== Boolean(modoLigaSpecSelection)) {
+      fail("Envie a logo e escolha uma letra ou avatar disponível para o SPEC.");
+    }
+    if (Boolean(logoStoragePath) !== Boolean(requestedLogoUrl)) {
+      fail("O arquivo original da logo não foi recebido corretamente.");
+    }
     const slotKey = JSON.stringify([eventId, date, hour]);
     if (seenSlots.has(slotKey)) {
       fail("O mesmo evento, data e horário aparece mais de uma vez. Ajuste a quantidade desse item.");
@@ -367,6 +445,11 @@ async function normalizeSellerBookingItems(db, body) {
       quantity,
       unitPriceCents,
       amountCents: unitPriceCents * quantity,
+      ...(logoStoragePath ? {
+        logoStoragePath,
+        teamLogoUrl: requestedLogoUrl,
+        ...(modoLigaSpecLetter ? { modoLigaSpecLetter } : { modoLigaSpecAvatar }),
+      } : {}),
     });
   }
   return { items, totalQuantity };
@@ -441,8 +524,13 @@ async function createPendingRegistrations(db, {
         email: customerEmail,
         phone: customerPhone,
         teamName,
-        teamLogoUrl: null,
+        teamLogoUrl: item.teamLogoUrl || null,
         teamLogoThumb: null,
+        ...(item.modoLigaSpecLetter || item.modoLigaSpecAvatar ? {
+          ...(item.modoLigaSpecLetter ? { modoLigaSpecLetter: item.modoLigaSpecLetter } : {}),
+          ...(item.modoLigaSpecAvatar ? { modoLigaSpecAvatar: item.modoLigaSpecAvatar } : {}),
+          modoLigaSpecLogoUploaded: true,
+        } : {}),
         teamId: null,
         membrosUids: null,
         schedule: item.hour,
@@ -538,7 +626,8 @@ async function createSellerBookingOrder(db, uid, body) {
   const customerName = safeText(body.teamName || body.customerName, 120, "Nome do time", { required: true });
   const customerEmail = optionalEmail(body.customerEmail);
   const customerPhone = safeText(body.customerPhone, 40, "Telefone do cliente", { required: true });
-  const { items, totalQuantity } = await normalizeSellerBookingItems(db, body);
+  const { items, totalQuantity } = await normalizeSellerBookingItems(db, body, uid);
+  await verifySellerModoLigaLogoObjects(admin, uid, String(body.requestId || ""), items);
   const orderItems = items.map(({ index, event, eventType, ...item }) => item);
   const eventId = items[0].eventId;
   const eventTitle = [...new Set(items.map(item => item.eventName))].join(" + ").slice(0, 240);
@@ -561,6 +650,9 @@ async function createSellerBookingOrder(db, uid, body) {
     date: item.date,
     hour: item.hour,
     quantity: Number(item.quantity),
+    logoStoragePath: item.logoStoragePath || "",
+    modoLigaSpecLetter: item.modoLigaSpecLetter || "",
+    modoLigaSpecAvatar: item.modoLigaSpecAvatar || "",
   }));
   if (existingOrderData) {
     const savedItems = Array.isArray(existingOrderData.items) && existingOrderData.items.length

@@ -1449,7 +1449,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
   function getAdminSpecLogoModule() {
     if (!addModoLigaSpecModulePromise) {
-      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
+      addModoLigaSpecModulePromise = import('./js/admin-spec-logos.mjs?v=modo-liga-spec-seller-letter-avatar-4');
     }
     return addModoLigaSpecModulePromise;
   }
@@ -6056,6 +6056,71 @@ window.showWarningToast = function(message, title = 'Atenção') {
         ].some(value => normalizedModoLigaValue(value).includes('modoliga'));
       };
 
+      // Reprocessar logos SPEC pendentes de pagamentos já aprovados ao abrir o
+      // gerenciamento do horário. O endpoint valida o checkout e é idempotente.
+      const specRetryReferences = Array.from(new Set(_filteredByDate
+        .filter(d => {
+          const registration = d.data();
+          const syncStatus = String(registration.modoLigaSpecStatus || '').toLowerCase();
+          const registrationHour = normalizeHour(registration.schedule || '')
+            || normalizeHour(registration.hour || '');
+          return registration.status === 'paid'
+            && isModoLigaRegistration(registration)
+            && Boolean(registration.external_reference)
+            && Boolean(registration.modoLigaSpecLetter || registration.modoLigaSpecAvatar)
+            && syncStatus !== 'uploaded'
+            && syncStatus !== 'conflict'
+            && registrationMatchesManageEvent(registration, eventType, rawEventId, evFieldType, eventName)
+            && (!targetHH || registrationHour === targetHH);
+        })
+        .map(d => String(d.data().external_reference).trim())
+        .filter(Boolean)));
+      let specLogoUploadCount = 0;
+      let specLogoRetryFailed = false;
+      if (specRetryReferences.length && window.firebaseAuth?.currentUser) {
+        try {
+          const { confirmPayment } = await import('./js/payment-client.js');
+          for (const reference of specRetryReferences) {
+            try {
+              const result = await confirmPayment(window.firebaseAuth.currentUser, reference);
+              specLogoUploadCount += Number(result?.modoLigaSpec?.uploadedCount) || 0;
+              specLogoRetryFailed ||= (Number(result?.modoLigaSpec?.failedCount) || 0) > 0;
+            } catch {
+              specLogoRetryFailed = true;
+            }
+          }
+        } catch {
+          specLogoRetryFailed = true;
+        }
+      }
+      if (specLogoUploadCount > 0) {
+        const latestRegistrations = await getDocs(query(regs, where('date', '==', date)));
+        _filteredByDate.length = 0;
+        latestRegistrations.forEach(d => {
+          const registration = d.data();
+          if (registration.date === date && _validManageStatuses.has(registration.status)) {
+            _filteredByDate.push(d);
+          }
+        });
+        try {
+          const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-seller-letter-avatar-4');
+          await specLogos.openSpecLogosAdmin();
+        } catch {
+          // A falha ao atualizar a galeria não deve impedir a abertura do horário.
+        }
+        showToast(
+          'success',
+          `${specLogoUploadCount} logo(s) SPEC sincronizada(s); a lista foi atualizada.`,
+          'Logo SPEC recuperada',
+        );
+      } else if (specLogoRetryFailed) {
+        showToast(
+          'warning',
+          'Não foi possível reenviar uma logo SPEC automaticamente. Use “LETRA SPEC” para vincular a logo manualmente.',
+          'Sincronização SPEC',
+        );
+      }
+
       let countConfirmed = 0, countPending = 0;
 
       let modoLigaExportLetterByRegistration = new Map();
@@ -6155,10 +6220,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                     data-download-team-logo title="Baixar a logo original enviada pelo cliente">
               <i class="fas fa-download"></i> Logo
             </button>
-            <button class="px-2.5 py-1 bg-orange-50 border border-orange-200 text-orange-600 rounded-lg text-xs hover:bg-orange-500 hover:text-white transition-colors font-medium"
-                    data-edit-slot-reg-id="${d.id}" data-edit-slot-current="${posIdx || ''}"
-                    data-edit-slot-current-letter="${_hasCurrentSpecLetter ? _storedSpecLetter : (_isLigaRow && posIdx ? String.fromCharCode(64 + posIdx) : '')}"
-                    title="${_isLigaRow ? 'Atribuir letra e cadastrar logo no SPEC para este horário' : 'Editar número da vaga'}">${_isLigaRow ? '🔠 LETRA SPEC' : '✏️ Editar vaga'}</button>
+            ${editSlotButton}
             <button class="px-2.5 py-1 bg-red-50 border border-red-200 text-red-600 rounded-lg text-xs hover:bg-red-600 hover:text-white transition-colors" data-remove-reg-id="${d.id}">Remover</button>
           </div>`;
         const logoDownloadBtn = row.querySelector('[data-download-team-logo]');
@@ -6220,7 +6282,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                 throw new Error(availability.message || 'Não foi possível consultar as opções SPEC deste horário.');
               }
 
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-seller-letter-avatar-4');
               const availableSelections = [
                 ...(Array.isArray(availability.availableLetters) ? availability.availableLetters : []),
                 ...(Array.isArray(availability.availableAvatars)
@@ -6444,7 +6506,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
             editBtn.disabled = true;
             editBtn.textContent = 'Preparando logo…';
             try {
-              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2');
+              const specLogos = await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-seller-letter-avatar-4');
               const letter = specLogos.normalizeModoLigaSpecLetter(typedLetter);
               if (!letter) {
                 window.alert('Letra inválida. Use uma letra de A a Z.');
@@ -15573,6 +15635,11 @@ let sellerCentralState = { mode: '', self: null, admin: null, events: [], availa
 let sellerAdminOrdersPage = 1;
 const sellerAdminOrdersPageSize = 25;
 let sellerPaymentStatusTimer = null;
+const sellerSpecLogoFiles = new WeakMap();
+let sellerOpcaoSpecSelecionada = '';
+let sellerLetrasSpecDisponiveis = [];
+let sellerAvataresSpecDisponiveis = [];
+let sellerConsultaLetrasSpecId = 0;
 
 function sellerCentralEscape(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -15688,6 +15755,329 @@ function sellerEventPriceCents(event) {
         && Number.isFinite(price) && price > 0
         ? Math.round(price * 100)
         : 0;
+}
+
+function sellerEventIsModoLiga(event, eventId = '') {
+    const normalize = value => String(value || '').normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s_]+/g, '-');
+    return [eventId, event?.eventType, event?.name, event?.label, event?.title, event?.modo]
+        .some(value => {
+            const normalized = normalize(value);
+            return normalized === 'liga' || normalized === 'acesso' || normalized.includes('modo-liga');
+        });
+}
+
+function clearSellerSpecLogoFile(item) {
+    const selected = sellerSpecLogoFiles.get(item);
+    if (selected?.previewUrl) URL.revokeObjectURL(selected.previewUrl);
+    sellerSpecLogoFiles.delete(item);
+    const input = item?.querySelector('[data-seller-spec-logo-file]');
+    const preview = item?.querySelector('[data-seller-spec-logo-preview]');
+    const previewName = item?.querySelector('[data-seller-spec-logo-name]');
+    const previewStatus = item?.querySelector('[data-seller-spec-logo-preview-status]');
+    if (input) input.value = '';
+    if (preview) {
+        preview.onload = null;
+        preview.onerror = null;
+        preview.removeAttribute('src');
+        preview.classList.add('hidden');
+    }
+    if (previewName) previewName.textContent = '';
+    if (previewStatus) previewStatus.textContent = '';
+    renderizarSelecaoSpecVendedor();
+}
+
+function setSellerSpecLogoFile(item, file) {
+    if (!item || !file) return;
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+        sellerCentralNotice('Envie a logo em PNG, JPG ou WebP.', 'error');
+        return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+        sellerCentralNotice('A logo deve ter no máximo 10 MB.', 'error');
+        return;
+    }
+    clearSellerSpecLogoFile(item);
+    const previewUrl = URL.createObjectURL(file);
+    sellerSpecLogoFiles.set(item, { file, previewUrl });
+    const preview = item.querySelector('[data-seller-spec-logo-preview]');
+    const previewName = item.querySelector('[data-seller-spec-logo-name]');
+    const previewStatus = item.querySelector('[data-seller-spec-logo-preview-status]');
+    if (preview) {
+        preview.onload = () => {
+            preview.classList.remove('hidden');
+            if (previewStatus) previewStatus.textContent = 'Prévia da logo carregada.';
+        };
+        preview.onerror = () => {
+            preview.classList.add('hidden');
+            if (previewStatus) previewStatus.textContent = 'Não foi possível mostrar a prévia deste arquivo.';
+        };
+        preview.src = previewUrl;
+        preview.classList.remove('hidden');
+    }
+    if (previewName) previewName.textContent = file.name;
+    if (previewStatus) previewStatus.textContent = 'Carregando prévia…';
+    void atualizarLetrasSpecVendedor();
+}
+
+function updateSellerItemSpecLogo(item) {
+    const eventId = item?.querySelector('[data-field="eventId"]')?.value || '';
+    const event = sellerCentralState.events.find(entry => entry.id === eventId);
+    const section = item?.querySelector('[data-seller-spec-logo-section]');
+    const visible = sellerEventIsModoLiga(event, eventId);
+    section?.classList.toggle('hidden', !visible);
+    if (!visible && item) {
+        clearSellerSpecLogoFile(item);
+        void atualizarLetrasSpecVendedor();
+    }
+}
+
+function linhasLogoModoLigaVendedor() {
+    return sellerOrderItemElements().filter(item => {
+        const eventId = item.querySelector('[data-field="eventId"]')?.value || '';
+        const event = sellerCentralState.events.find(entry => entry.id === eventId);
+        return sellerEventIsModoLiga(event, eventId) && Boolean(sellerSpecLogoFiles.get(item)?.file);
+    });
+}
+
+function markupLetrasSpecVendedor(letras) {
+    return letras.map(letra => `
+        <button type="button" data-seller-spec-choice="${letra}" aria-pressed="${sellerOpcaoSpecSelecionada === letra}"
+            class="flex min-h-10 items-center justify-center rounded-lg border px-3 text-sm font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${sellerOpcaoSpecSelecionada === letra
+                ? 'border-teal-700 bg-teal-700 text-white'
+                : 'border-slate-300 bg-white text-slate-800 hover:border-teal-600 hover:bg-teal-50'}">
+            ${letra}
+        </button>
+    `).join('');
+}
+
+function rotuloAvatarSpecVendedor(selecao) {
+    const avatares = {
+        'avatar:kelly': { nome: 'Kelly', codigo: '902000007' },
+        'avatar:maxim': { nome: 'Maxim', codigo: '902000030' },
+        'avatar:andrew': { nome: 'Andrew', codigo: '902000006' },
+    };
+    return avatares[selecao] || null;
+}
+
+function markupAvataresSpecVendedor(avatares) {
+    return avatares.map(avatar => {
+        const rotulo = rotuloAvatarSpecVendedor(avatar.selection);
+        if (!rotulo) return '';
+        return `
+            <button type="button" data-seller-spec-choice="${avatar.selection}" aria-pressed="${sellerOpcaoSpecSelecionada === avatar.selection}"
+                class="flex min-h-12 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${sellerOpcaoSpecSelecionada === avatar.selection
+                    ? 'border-teal-700 bg-teal-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-teal-600 hover:bg-teal-50'}">
+                <span class="font-semibold">Avatar ${rotulo.nome}</span>
+                <span class="font-mono text-xs">${rotulo.codigo}</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function vendedorTemOpcaoSpecDisponivel(selecao) {
+    return sellerLetrasSpecDisponiveis.includes(selecao)
+        || sellerAvataresSpecDisponiveis.some(avatar => avatar.selection === selecao);
+}
+
+function rotuloEscolhaSpecVendedor(selecao) {
+    if (/^[A-Z]$/.test(selecao)) return `Letra ${selecao}`;
+    const avatar = rotuloAvatarSpecVendedor(selecao);
+    return avatar ? `Avatar ${avatar.nome}` : '';
+}
+
+function renderizarSelecaoSpecVendedor(mensagem = '', tipoMensagem = 'info') {
+    const linhas = linhasLogoModoLigaVendedor();
+    if (!linhas.length) {
+        sellerOpcaoSpecSelecionada = '';
+        sellerLetrasSpecDisponiveis = [];
+        sellerAvataresSpecDisponiveis = [];
+    }
+    for (const linha of sellerOrderItemElements()) {
+        const painel = linha.querySelector('[data-seller-spec-letter-panel]');
+        const status = linha.querySelector('[data-seller-spec-letter-status]');
+        const opcoes = linha.querySelector('[data-seller-spec-letter-options]');
+        const selecao = linha.querySelector('[data-seller-spec-letter-selection]');
+        const visivel = linhas.includes(linha);
+        painel?.classList.toggle('hidden', !visivel);
+        if (!visivel) continue;
+        if (status && mensagem) {
+            status.textContent = mensagem;
+            status.className = `mt-2 text-xs ${tipoMensagem === 'error' ? 'text-rose-700' : 'text-teal-800'}`;
+        }
+        if (opcoes) {
+            const letras = sellerLetrasSpecDisponiveis.length
+                ? `<p class="col-span-full text-[10px] font-bold uppercase tracking-wide text-slate-500">Letras disponíveis</p>${markupLetrasSpecVendedor(sellerLetrasSpecDisponiveis)}`
+                : '';
+            const avatares = sellerAvataresSpecDisponiveis.length
+                ? `<p class="col-span-full mt-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">Avatares disponíveis</p><div class="col-span-full grid gap-2 sm:grid-cols-3">${markupAvataresSpecVendedor(sellerAvataresSpecDisponiveis)}</div>`
+                : '';
+            opcoes.innerHTML = letras || avatares
+                ? `${letras}${avatares}`
+                : '<p class="col-span-full text-xs text-slate-500">Nenhuma letra ou avatar disponível para estes horários.</p>';
+        }
+        if (selecao) {
+            const rotulo = rotuloEscolhaSpecVendedor(sellerOpcaoSpecSelecionada);
+            selecao.textContent = rotulo
+                ? `Opção escolhida para esta logo: ${rotulo}.`
+                : 'Nenhuma letra ou avatar selecionado.';
+        }
+    }
+}
+
+async function atualizarLetrasSpecVendedor() {
+    const consultaId = ++sellerConsultaLetrasSpecId;
+    const linhas = linhasLogoModoLigaVendedor();
+    if (!linhas.length) {
+        renderizarSelecaoSpecVendedor();
+        return;
+    }
+
+    const horariosPorData = new Map();
+    for (const linha of linhas) {
+        const data = linha.querySelector('[data-field="date"]')?.value || '';
+        const horariosSelecionados = [...linha.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
+            .map(button => Number(String(button.dataset.hour || '').split(':')[0]));
+        if (!data || !horariosSelecionados.length) {
+            renderizarSelecaoSpecVendedor('Marque a data e os horários para consultar as opções disponíveis.');
+            return;
+        }
+        if (horariosSelecionados.some(horario => ![18, 19, 20, 21, 22, 23, 0, 1, 2].includes(horario))) {
+            sellerOpcaoSpecSelecionada = '';
+            sellerLetrasSpecDisponiveis = [];
+            sellerAvataresSpecDisponiveis = [];
+            renderizarSelecaoSpecVendedor('Letras e avatares SPEC estão disponíveis para horários de 18h a 02h.', 'error');
+            return;
+        }
+        if (!horariosPorData.has(data)) horariosPorData.set(data, new Set());
+        horariosSelecionados.forEach(horario => horariosPorData.get(data).add(horario));
+    }
+
+    renderizarSelecaoSpecVendedor('Consultando as letras e os avatares livres para todos os horários selecionados…');
+    try {
+        const usuario = window.firebaseAuth?.currentUser;
+        if (!usuario) throw new Error('Faça login novamente para consultar as letras disponíveis.');
+        const token = await usuario.getIdToken();
+        const resultados = await Promise.all([...horariosPorData.entries()].map(async ([data, horarios]) => {
+            const response = await fetch('/.netlify/functions/modo-liga-spec-letters', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ eventType: 'modo-liga', date: data, hours: [...horarios] }),
+            });
+            const resposta = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(resposta.message || resposta.error || 'Não foi possível consultar as opções SPEC.');
+            return {
+                letras: Array.isArray(resposta.availableLetters) ? resposta.availableLetters : [],
+                avatares: Array.isArray(resposta.availableAvatars) ? resposta.availableAvatars : [],
+            };
+        }));
+        if (consultaId !== sellerConsultaLetrasSpecId) return;
+        const letrasComuns = resultados.length
+            ? resultados.slice(1).reduce((letras, atuais) => letras.filter(letra => atuais.letras.includes(letra)), resultados[0].letras)
+            : [];
+        const avataresComuns = resultados.length
+            ? resultados[0].avatares.filter(avatar => resultados.slice(1).every(atuais =>
+                atuais.avatares.some(outro => outro.selection === avatar.selection && outro.code === avatar.code)))
+            : [];
+        sellerLetrasSpecDisponiveis = [...new Set(letrasComuns.map(letra => String(letra).toUpperCase()))]
+            .filter(letra => /^[A-Z]$/.test(letra))
+            .sort();
+        const codigosValidosAvatar = {
+            'avatar:kelly': '902000007',
+            'avatar:maxim': '902000030',
+            'avatar:andrew': '902000006',
+        };
+        sellerAvataresSpecDisponiveis = avataresComuns.filter(avatar =>
+            codigosValidosAvatar[avatar.selection] === String(avatar.code || ''),
+        );
+        if (sellerOpcaoSpecSelecionada && !vendedorTemOpcaoSpecDisponivel(sellerOpcaoSpecSelecionada)) {
+            sellerOpcaoSpecSelecionada = '';
+        }
+        const quantidadeLetras = sellerLetrasSpecDisponiveis.length;
+        const quantidadeAvatares = sellerAvataresSpecDisponiveis.length;
+        renderizarSelecaoSpecVendedor(
+            quantidadeLetras || quantidadeAvatares
+                ? `${quantidadeLetras} ${quantidadeLetras === 1 ? 'letra' : 'letras'} e ${quantidadeAvatares} ${quantidadeAvatares === 1 ? 'avatar disponível' : 'avatares disponíveis'} para os horários selecionados.`
+                : 'Nenhuma letra ou avatar está livre para todos os horários selecionados. Atualize ou escolha outros horários.',
+            quantidadeLetras || quantidadeAvatares ? 'info' : 'error',
+        );
+    } catch (error) {
+        if (consultaId !== sellerConsultaLetrasSpecId) return;
+        sellerLetrasSpecDisponiveis = [];
+        sellerAvataresSpecDisponiveis = [];
+        sellerOpcaoSpecSelecionada = '';
+        renderizarSelecaoSpecVendedor(error.message || 'Não foi possível consultar as opções SPEC.', 'error');
+    }
+}
+
+async function uploadSellerSpecLogo(file, requestId, rowIndex) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user || !window.firebaseStorage) {
+        throw new Error('Entre novamente no painel para enviar a logo.');
+    }
+    if (file.type !== 'image/png') {
+        if (typeof createImageBitmap !== 'function') {
+            throw new Error('Este navegador não consegue preparar a imagem para o SPEC. Envie um arquivo PNG.');
+        }
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+            bitmap.close();
+            throw new Error('Não foi possível preparar a logo para o SPEC.');
+        }
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        const pngBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!pngBlob) throw new Error('Não foi possível converter a logo para PNG.');
+        if (pngBlob.size > 10 * 1024 * 1024) {
+            throw new Error('A logo convertida ultrapassou 10 MB. Envie uma imagem menor.');
+        }
+        file = new File([pngBlob], `${file.name.replace(/\.[^.]+$/, '') || 'logo'}.png`, {
+            type: 'image/png',
+        });
+    }
+    const extensionByType = {
+        'image/png': 'png',
+    };
+    const extension = extensionByType[file.type];
+    if (!extension) throw new Error('Envie a logo em PNG, JPG ou WebP.');
+    const path = `profile-photos/${user.uid}/team-logos/seller-modo-liga/${requestId}/${rowIndex}.${extension}`;
+    const { ref, uploadBytes, getDownloadURL } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js');
+    const fileRef = ref(window.firebaseStorage, path);
+    await uploadBytes(fileRef, file, {
+        contentType: file.type,
+        customMetadata: {
+            source: 'seller-modo-liga-logo-request',
+            sellerUid: user.uid,
+            requestId,
+            rowIndex: String(rowIndex),
+        },
+    });
+    return { path, url: await getDownloadURL(fileRef) };
+}
+
+async function prepareSellerOrderItemsForSubmission(items, requestId) {
+    const uploadedByRow = new Map();
+    for (const item of items) {
+        if (!item.sellerLogoFile || uploadedByRow.has(item.sellerLogoRowIndex)) continue;
+        uploadedByRow.set(
+            item.sellerLogoRowIndex,
+            await uploadSellerSpecLogo(item.sellerLogoFile, requestId, item.sellerLogoRowIndex),
+        );
+    }
+    return items.map(({ sellerLogoFile, sellerLogoRowIndex, ...item }) => {
+        const uploadedLogo = uploadedByRow.get(sellerLogoRowIndex);
+        return uploadedLogo ? {
+            ...item,
+            logoStoragePath: uploadedLogo.path,
+            teamLogoUrl: uploadedLogo.url,
+        } : item;
+    });
 }
 
 function sellerOrderItems(order) {
@@ -15953,6 +16343,40 @@ function addSellerOrderItem({ focusNewItem = false } = {}) {
                     <input data-field="quantity" required type="number" min="1" max="20" value="1" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
                 </label>
             </div>
+            <div data-seller-spec-logo-section class="hidden rounded-lg border border-teal-200 bg-teal-50 p-3">
+                <div class="mb-2">
+                    <p class="text-xs font-bold text-teal-900">Logo do time para o Modo Liga <span class="font-normal">(opcional)</span></p>
+                    <p class="mt-1 text-[11px] text-teal-800">Envie uma logo e escolha uma letra ou avatar livre. Após a confirmação do pagamento, a logo será enviada ao SPEC com a opção escolhida.</p>
+                </div>
+                <div data-seller-logo-dropzone class="flex min-h-20 flex-col items-center justify-center rounded-lg border-2 border-dashed border-teal-300 bg-white px-3 py-3 text-center transition-colors">
+                    <i class="fas fa-image text-teal-700" aria-hidden="true"></i>
+                    <span class="mt-1 text-xs font-semibold text-gray-700">Arraste a logo para esta área</span>
+                    <span class="mt-0.5 text-[11px] text-gray-500">ou escolha PNG, JPG ou WebP · até 10 MB</span>
+                    <input data-seller-spec-logo-file type="file" accept="image/png,image/jpeg,image/webp" class="sr-only">
+                    <button data-seller-logo-choose type="button" class="mt-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">Escolher arquivo</button>
+                    <div class="mt-3 flex w-full flex-col items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 sm:flex-row sm:justify-center">
+                        <img data-seller-spec-logo-preview alt="Prévia da logo do time" class="hidden h-36 w-36 shrink-0 rounded-lg border border-gray-300 bg-slate-200 object-contain p-2">
+                        <div class="min-w-0 text-center sm:text-left">
+                            <span data-seller-spec-logo-name class="break-all text-xs font-medium text-gray-700"></span>
+                            <p data-seller-spec-logo-preview-status class="mt-1 text-[11px] text-gray-500" aria-live="polite"></p>
+                        </div>
+                    </div>
+                </div>
+                <div data-seller-spec-letter-panel class="hidden mt-3 rounded-lg border border-teal-200 bg-white p-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h6 class="text-sm font-bold text-teal-900">Identificação no Modo Liga</h6>
+                            <p class="mt-1 text-xs text-gray-600">Escolha uma letra ou avatar disponível para todos os horários desta logo.</p>
+                        </div>
+                        <button type="button" data-seller-spec-letter-refresh class="shrink-0 rounded-md border border-teal-200 px-2 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50">
+                            Atualizar
+                        </button>
+                    </div>
+                    <p data-seller-spec-letter-status class="mt-2 text-xs text-teal-800" aria-live="polite">Marque a data e os horários para consultar as opções disponíveis.</p>
+                    <div data-seller-spec-letter-options class="mt-2 grid grid-cols-6 gap-2 sm:grid-cols-8"></div>
+                    <p data-seller-spec-letter-selection class="mt-3 text-xs font-semibold text-teal-900">Nenhuma letra ou avatar selecionado.</p>
+                </div>
+            </div>
         </section>`);
     const newItem = container.lastElementChild;
     updateSellerOrderItemControls();
@@ -16034,6 +16458,7 @@ function updateSellerItemCategoryOptions(item) {
     const validValues = categories.map(option => typeof option === 'string' ? option
         : String(option?.id ?? option?.value ?? option?.name ?? option?.label ?? ''));
     if (validValues.includes(selectedValue)) select.value = selectedValue;
+    updateSellerItemSpecLogo(item);
 }
 
 async function loadSellerAvailableHours(item) {
@@ -16046,6 +16471,7 @@ async function loadSellerAvailableHours(item) {
     item.dataset.availabilityRequestId = String(requestId);
     if (!eventId || !date) {
         hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Selecione um evento e uma data para ver os horários.</p>';
+        void atualizarLetrasSpecVendedor();
         return;
     }
     const previouslySelectedHours = [...hoursList.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
@@ -16104,6 +16530,13 @@ function startSellerHourExpiryWatcher() {
     window._sellerHourExpiryWatcher = window.setInterval(expirePassedSellerHours, 5000);
 }
 
+function sellerHourButtonClasses(selected) {
+    const stateClasses = selected
+        ? 'border-blue-600 bg-blue-600 text-white'
+        : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50';
+    return `flex min-h-[42px] w-full flex-col items-center justify-center whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${stateClasses}`;
+}
+
 function collectSellerOrderItems() {
     const rows = sellerOrderItemElements();
     if (!rows.length) throw new Error('Adicione pelo menos um evento ou horário.');
@@ -16123,12 +16556,27 @@ function collectSellerOrderItems() {
         if (categorySelect?.required && !categorySelect.value) {
             throw new Error(`Selecione a modalidade ou categoria do item ${index + 1}.`);
         }
+        const logoFile = sellerSpecLogoFiles.get(row)?.file || null;
+        const event = sellerCentralState.events.find(entry => entry.id === eventId);
+        const isModoLiga = sellerEventIsModoLiga(event, eventId);
+        if (logoFile && isModoLiga && !sellerOpcaoSpecSelecionada) {
+            throw new Error(`Escolha uma letra ou avatar disponível para a logo do item ${index + 1}.`);
+        }
+        if (logoFile && isModoLiga && !vendedorTemOpcaoSpecDisponivel(sellerOpcaoSpecSelecionada)) {
+            throw new Error('A opção escolhida não está mais disponível. Atualize as opções e escolha outra.');
+        }
+        const selecaoSpec = /^[A-Z]$/.test(sellerOpcaoSpecSelecionada)
+            ? { modoLigaSpecLetter: sellerOpcaoSpecSelecionada }
+            : { modoLigaSpecAvatar: sellerOpcaoSpecSelecionada };
         return selectedHours.map(hour => ({
             eventId,
             category: categorySelect?.value || '',
             date,
             hour,
             quantity,
+            sellerLogoFile: logoFile,
+            sellerLogoRowIndex: index,
+            ...(logoFile && isModoLiga ? selecaoSpec : {}),
         }));
     });
     const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -16771,34 +17219,86 @@ async function bindSellerCentralForms() {
         itemContainer.dataset.bound = 'true';
         if (!sellerOrderItemElements().length) addSellerOrderItem();
         itemContainer.addEventListener('click', event => {
+            const chooseLogoButton = event.target.closest('[data-seller-logo-choose]');
+            if (chooseLogoButton) {
+                event.preventDefault();
+                chooseLogoButton.closest('[data-order-item]')?.querySelector('[data-seller-spec-logo-file]')?.click();
+                return;
+            }
             const removeButton = event.target.closest('[data-remove-order-item]');
             if (removeButton) {
                 const rows = sellerOrderItemElements();
                 if (rows.length <= 1) return;
-                removeButton.closest('[data-order-item]')?.remove();
+                const row = removeButton.closest('[data-order-item]');
+                if (row) clearSellerSpecLogoFile(row);
+                row?.remove();
                 updateSellerOrderItemControls();
                 updateSellerOrderSummary();
+                void atualizarLetrasSpecVendedor();
                 return;
             }
             const hourButton = event.target.closest('[data-field="hour"]');
-            if (!hourButton) return;
-            const selected = hourButton.getAttribute('aria-pressed') === 'true';
-            hourButton.setAttribute('aria-pressed', String(!selected));
-            hourButton.className = `w-full whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${selected
-                ? 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50'
-                : 'border-blue-600 bg-blue-600 text-white'}`;
-            updateSellerOrderSummary();
+            if (hourButton) {
+                const selected = hourButton.getAttribute('aria-pressed') === 'true';
+                hourButton.setAttribute('aria-pressed', String(!selected));
+                hourButton.className = sellerHourButtonClasses(!selected);
+                updateSellerOrderSummary();
+                void atualizarLetrasSpecVendedor();
+                return;
+            }
+            const specChoiceButton = event.target.closest('[data-seller-spec-choice]');
+            if (specChoiceButton) {
+                const opcao = String(specChoiceButton.dataset.sellerSpecChoice || '').trim();
+                if (vendedorTemOpcaoSpecDisponivel(opcao)) {
+                    sellerOpcaoSpecSelecionada = opcao;
+                    renderizarSelecaoSpecVendedor();
+                }
+                return;
+            }
+            if (event.target.closest('[data-seller-spec-letter-refresh]')) {
+                void atualizarLetrasSpecVendedor();
+            }
         });
         itemContainer.addEventListener('change', event => {
             const row = event.target.closest('[data-order-item]');
             if (!row) return;
-            if (event.target.matches('[data-field="eventId"]')) {
+            if (event.target.matches('[data-seller-spec-logo-file]')) {
+                setSellerSpecLogoFile(row, event.target.files?.[0]);
+            } else if (event.target.matches('[data-field="eventId"]')) {
                 updateSellerItemCategoryOptions(row);
                 void loadSellerAvailableHours(row);
             } else if (event.target.matches('[data-field="date"], [data-field="quantity"]')) {
                 void loadSellerAvailableHours(row);
+                if (event.target.matches('[data-field="date"]')) {
+                    void atualizarLetrasSpecVendedor();
+                }
             }
             updateSellerOrderSummary();
+        });
+        itemContainer.addEventListener('dragover', event => {
+            const dropzone = event.target.closest('[data-seller-logo-dropzone]');
+            if (!dropzone) return;
+            event.preventDefault();
+            dropzone.classList.add('border-teal-600', 'bg-teal-50');
+        });
+        itemContainer.addEventListener('dragleave', event => {
+            const dropzone = event.target.closest('[data-seller-logo-dropzone]');
+            if (dropzone && !dropzone.contains(event.relatedTarget)) {
+                dropzone.classList.remove('border-teal-600', 'bg-teal-50');
+            }
+        });
+        itemContainer.addEventListener('drop', event => {
+            const dropzone = event.target.closest('[data-seller-logo-dropzone]');
+            if (!dropzone) return;
+            event.preventDefault();
+            dropzone.classList.remove('border-teal-600', 'bg-teal-50');
+            const file = Array.from(event.dataTransfer?.files || [])
+                .find(candidate => /^image\/(png|jpeg|webp)$/i.test(candidate.type || ''));
+            if (!file) {
+                sellerCentralNotice('Arraste uma logo em PNG, JPG ou WebP.', 'error');
+                return;
+            }
+            setSellerSpecLogoFile(dropzone.closest('[data-order-item]'), file);
         });
         itemContainer.addEventListener('input', event => {
             if (event.target.matches('[data-field="quantity"]')) updateSellerOrderSummary();
@@ -16825,21 +17325,30 @@ async function bindSellerCentralForms() {
             button.disabled = true;
             button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Gerando Pix...';
             try {
+                const selectedItems = collectSellerOrderItems();
                 const orderPayload = {
                     fulfillment: 'booking',
                     teamName,
                     customerPhone: document.getElementById('sellerCustomerPhone').value.trim(),
-                    items: collectSellerOrderItems(),
+                    items: selectedItems.map(({ sellerLogoFile, sellerLogoRowIndex, ...item }) => item),
                 };
-                const signature = JSON.stringify(orderPayload);
+                const logoFingerprints = selectedItems.map(item => item.sellerLogoFile
+                    ? [item.sellerLogoFile.name, item.sellerLogoFile.size, item.sellerLogoFile.lastModified, item.sellerLogoFile.type]
+                    : null);
+                const signature = JSON.stringify({ ...orderPayload, logoFingerprints });
                 if (!window._sellerOrderIntent || window._sellerOrderIntent.signature !== signature) {
                     window._sellerOrderIntent = {
                         signature,
                         requestId: window.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 15)}`,
                     };
                 }
+                const items = await prepareSellerOrderItemsForSubmission(
+                    selectedItems,
+                    window._sellerOrderIntent.requestId,
+                );
                 const result = await sellerCentralRequest('create-order', {
                     ...orderPayload,
+                    items,
                     requestId: window._sellerOrderIntent.requestId,
                 });
                 window._sellerOrderIntent = null;
@@ -16851,6 +17360,7 @@ async function bindSellerCentralForms() {
                     sellerCentralNotice('Venda criada. Envie o QR Code ou o código Pix ao cliente; a comissão só será lançada após confirmação do Mercado Pago.', 'success');
                 }
                 await loadSellerCentral();
+                void atualizarLetrasSpecVendedor();
             } catch (error) {
                 sellerCentralNotice(error.message, 'error');
             } finally {
@@ -17046,7 +17556,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                     }
                     break;
                 case 'sectionSpecLogos':
-                    await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-01-02-2')
+                    await import('./js/admin-spec-logos.mjs?v=modo-liga-spec-seller-letter-avatar-4')
                         .then(m => m.openSpecLogosAdmin())
                         .catch(error => {
                             console.error('[SPEC] Falha ao carregar as logos:', error);
