@@ -267,7 +267,7 @@ async function verifySellerModoLigaLogoObjects(admin, uid, requestId, items) {
   const logoItems = items.filter(item => item.logoStoragePath);
   const paths = [...new Set(logoItems.map(item => item.logoStoragePath))];
   if (!paths.length) return;
-  const bucket = admin.storage().bucket();
+  const bucket = admin.storage();
   for (const item of logoItems) {
     if (objectPathFromUrl(item.teamLogoUrl, bucket.name) !== item.logoStoragePath) {
       fail("O endereço da logo não corresponde ao arquivo enviado.", 403);

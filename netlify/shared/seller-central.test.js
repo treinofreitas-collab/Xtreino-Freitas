@@ -24,10 +24,7 @@ firebase.getAdmin = () => ({
   firestore: Object.assign(() => database, {
     FieldValue: { serverTimestamp: () => new Date("2026-11-30T12:00:00.000Z") },
   }),
-  storage: () => ({
-    ...sellerSpecTestBucket,
-    bucket: () => sellerSpecTestBucket,
-  }),
+  storage: () => sellerSpecTestBucket,
 });
 const {
   calculateCommissionCents,

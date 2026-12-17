@@ -30,6 +30,10 @@ test("payment adapter uses the real Firebase Admin modular SDK without legacy na
     assert.equal(typeof admin.firestore.FieldValue.increment, "function");
     assert.ok(admin.firestore.FieldValue.serverTimestamp());
     assert.ok(admin.firestore.FieldValue.increment(1));
+    const bucket = admin.storage();
+    assert.equal(typeof bucket.name, "string");
+    assert.ok(bucket.name);
+    assert.equal(typeof bucket.file, "function");
   } finally {
     await deleteApp(app);
   }
