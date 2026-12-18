@@ -919,6 +919,7 @@ test("Camp Season 8 accepts purchases for dates from 25/01/2027 and rejects earl
     eventType: "camp-freitas",
     adminEventId: "DSAa1JRuVhlEg4MZkKtt",
     title: "CAMPEONATO SEASON 8",
+    eventLinkDateScoped: true,
     date: "2027-01-24",
     schedule: "Domingo - 19h",
   };

@@ -186,6 +186,59 @@ test("Camp Season 7 links cannot be configured before 15/11/2026 or fall back to
   assert.equal((await env.call({ action: "resolve", externalReference: "event_one" })).body.access[0].status, "not_configured");
 });
 
+test("Camp Season 8 access links are configured and resolved by exact date and hour", async () => {
+  const eventId = "Season8Event";
+  const env = setup({
+    [`adminEvents/${eventId}`]: {
+      name: "CAMPEONATO SEASON 8 - R$ 1.500,00",
+      urlSlug: "camp-s8",
+      eventType: "camp-freitas",
+      status: "Aberto",
+    },
+    "event_access_links/camp-freitas__19h": {
+      eventType: "camp-freitas", schedule: "19h", label: "Camp Freitas",
+      url: "https://example.test/legacy", active: true,
+    },
+    "registrations/s8_day1": {
+      userId: "buyer", eventType: "camp-freitas", adminEventId: eventId,
+      eventLinkDateScoped: true, title: "CAMPEONATO SEASON 8",
+      date: "2027-01-25", schedule: "Segunda - 19h", status: "paid", external_reference: "season8_order",
+    },
+    "registrations/s8_day2": {
+      userId: "buyer", eventType: "camp-freitas", adminEventId: eventId,
+      eventLinkDateScoped: true, title: "CAMPEONATO SEASON 8",
+      date: "2027-01-26", schedule: "Terça - 19h", status: "paid", external_reference: "season8_order",
+    },
+    "purchase_checkouts/season8_order": {
+      userId: "buyer", status: "paid", kind: "event", method: "mercadopago",
+      sourcePaths: ["registrations/s8_day1", "registrations/s8_day2"],
+    },
+  });
+
+  const beforeStart = await env.call({
+    action: "save", eventType: eventId, date: "2027-01-24", schedule: "19h",
+    url: "https://example.test/too-early", active: true,
+  }, "ceo");
+  assert.equal(beforeStart.status, 400);
+
+  const first = await env.call({
+    action: "save", eventType: eventId, date: "2027-01-25", schedule: "19h",
+    url: "https://example.test/season8-day1", active: true,
+  }, "ceo");
+  const second = await env.call({
+    action: "save", eventType: eventId, date: "2027-01-26", schedule: "19h",
+    url: "https://example.test/season8-day2", active: true,
+  }, "ceo");
+  assert.equal(first.body.link.id, "camp-freitas__Season8Event__2027-01-25__19h");
+  assert.equal(second.body.link.id, "camp-freitas__Season8Event__2027-01-26__19h");
+
+  const resolved = await env.call({ action: "resolve", externalReference: "season8_order" });
+  assert.deepEqual(resolved.body.access.map(row => row.url), [
+    "https://example.test/season8-day1",
+    "https://example.test/season8-day2",
+  ]);
+});
+
 test("create/edit is one recurring document per event/hour; deactivate and delete revoke subsequent resolves", async () => {
   const env = setup();
   const save = active => env.call({ action: "save", eventType: "modo-liga", schedule: "19:00", url: "https://example.test/new", active }, "ceo");

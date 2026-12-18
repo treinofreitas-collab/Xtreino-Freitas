@@ -1,8 +1,9 @@
-// Admin: links recorrentes por evento/horário e links por data/horário para o Camp Season 7.
+// Admin: links recorrentes por evento/horário e links por data/horário para os Camps Season 7 e 8.
 import { eventAccessRequest } from './event-access-client.mjs';
 
 const CACHE_TTL = 60 * 1000;
 const CAMP_SEASON_7_START_DATE = '2026-11-15';
+const CAMP_SEASON_8_START_DATE = '2027-01-25';
 const MANAGER_ROLES = ['ceo', 'admin', 'gerente'];
 const VIEWER_ROLES = ['socio', 'sócio'];
 
@@ -46,8 +47,17 @@ function validUrl(u) {
   try { const x = new URL(String(u).trim()); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; }
 }
 function isCampSeason7(event) {
-  const name = String(event?.label || event?.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const name = String(event?.label || event?.name || event?.urlSlug || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return name.includes('camp') && /\bseason\s*7\b/.test(name);
+}
+function isCampSeason8(event) {
+  const name = String(event?.label || event?.name || event?.urlSlug || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return name.includes('camp') && (/\bseason\s*8\b/.test(name) || name.includes('camp-s8'));
+}
+function dateScopedStartDate(event) {
+  if (isCampSeason7(event)) return CAMP_SEASON_7_START_DATE;
+  if (isCampSeason8(event)) return CAMP_SEASON_8_START_DATE;
+  return null;
 }
 function selectedEvent() { return state.events.find(e => e.id === $('eventLinksEvent')?.value); }
 function formatDate(value) {
@@ -59,15 +69,16 @@ function syncDateField() {
   const wrap = $('eventLinksDateWrap');
   const input = $('eventLinksDate');
   if (!wrap || !input) return;
-  const dateScoped = isCampSeason7(event);
+  const startDate = dateScopedStartDate(event);
+  const dateScoped = !!startDate;
   wrap.classList.toggle('hidden', !dateScoped);
   const help = $('eventLinksHelp');
-  if (help) help.textContent = dateScoped
-    ? 'No Camp Season 7, o link vale somente para esta data e horário. A data inicial é 15/11/2026.'
+  if (help) help.textContent = startDate
+    ? `No ${isCampSeason8(event) ? 'Camp Season 8' : 'Camp Season 7'}, o link vale somente para esta data e horário. A data inicial é ${formatDate(startDate)}.`
     : 'O link vale para todas as datas do evento naquele horário. Aceita qualquer URL http ou https.';
   if (!dateScoped) { input.value = ''; return; }
-  input.min = CAMP_SEASON_7_START_DATE;
-  if (!input.value || input.value < CAMP_SEASON_7_START_DATE) input.value = CAMP_SEASON_7_START_DATE;
+  input.min = startDate;
+  if (!input.value || input.value < startDate) input.value = startDate;
 }
 function eventLabel(link) {
   const ev = state.events.find(e => e.id === link.eventId)
@@ -174,10 +185,12 @@ async function submitForm(ev) {
   if (!eventType) return fail('Selecione o evento.');
   if (!schedule) return fail('Horário inválido. Use o formato 19h ou 19:30.');
   if (!validUrl(url)) return fail('Informe uma URL válida começando com http:// ou https://.');
-  const dateScoped = isCampSeason7(event);
+  const startDate = dateScopedStartDate(event);
+  const dateScoped = !!startDate;
   const date = dateScoped ? $('eventLinksDate').value : undefined;
-  if (dateScoped && (!date || date < CAMP_SEASON_7_START_DATE)) {
-    return fail('O Camp Season 7 aceita links a partir de 15/11/2026. Informe uma data válida.');
+  if (dateScoped && (!date || date < startDate)) {
+    const seasonName = isCampSeason8(event) ? 'Camp Season 8' : 'Camp Season 7';
+    return fail(`O ${seasonName} aceita links a partir de ${formatDate(startDate)}. Informe uma data válida.`);
   }
   errEl.classList.add('hidden');
   const editing = state.editingId;
@@ -266,7 +279,7 @@ function render() {
   const selectedEvent = state.events.find(e => e.id === state.eventId);
   const f = state.filter.trim().toLowerCase();
   const rows = state.links
-    .filter(l => isCampSeason7(selectedEvent)
+    .filter(l => dateScopedStartDate(selectedEvent)
       ? l.eventId === selectedEvent.id
       : !l.eventId && (l.eventType === selectedEvent.id || l.eventType === selectedEvent.eventType))
     .filter(l => !f || `${eventLabel(l)} ${l.date || ''} ${l.schedule} ${l.url}`.toLowerCase().includes(f))

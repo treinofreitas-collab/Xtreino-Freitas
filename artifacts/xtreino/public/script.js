@@ -11412,7 +11412,7 @@ async function loadDynamicEvents() {
                 eventType: ev.eventType || '',
                 urlSlug: ev.urlSlug || '',
                 adminEventId: d.id,
-                dateScopedEventLinks: isSeason7,
+                dateScopedEventLinks: isSeason7 || isSeason8,
                 ...(isSeason7 ? { startDate: CAMP_SEASON_7_START_DATE } : {}),
                 ...(isSeason8 ? { startDate: CAMP_SEASON_8_START_DATE } : {}),
                 slots: ['14h','15h','16h','17h','18h','19h','20h','21h','22h','23h'],

@@ -5,6 +5,7 @@ const VIEWERS = new Set([...MANAGERS, "socio"]);
 const CONFIRMED = new Set(["paid", "confirmed", "approved", "lisagem_gratis"]);
 const ID = /^[a-zA-Z0-9_-]{1,160}$/;
 const CAMP_SEASON_7_START_DATE = "2026-11-15";
+const CAMP_SEASON_8_START_DATE = "2027-01-25";
 const expiryOffset = new Intl.DateTimeFormat("en", {
   timeZone: "America/Sao_Paulo", timeZoneName: "longOffset",
 });
@@ -53,6 +54,11 @@ function isCampSeason7(value) {
   return normalized.includes("camp") && /\bseason\s*7\b/.test(normalized);
 }
 
+function isCampSeason8(value) {
+  const normalized = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return normalized.includes("camp") && (/\bseason\s*8\b/.test(normalized) || normalized.includes("camp-s8"));
+}
+
 function validIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
@@ -93,6 +99,7 @@ function catalogEvent(doc) {
     // Booking uses the configured eventType, not necessarily the Firestore document ID.
     eventType: normalizeEventType(data.eventType || doc.id),
     label: data.name || data.label || data.title || data.nome || doc.id,
+    ...(typeof data.urlSlug === "string" ? { urlSlug: data.urlSlug } : {}),
   };
 }
 
@@ -142,10 +149,16 @@ function createEventAccessHandler({ getAdmin, verifyFirebaseUser, now = Date.now
         if (!catalog.exists) fail("Evento não encontrado.", 404);
         const selectedEvent = catalogEvent(catalog);
         const eventType = selectedEvent.eventType;
-        const dateSpecific = isCampSeason7(selectedEvent.label);
+        const isSeason7 = isCampSeason7(selectedEvent.label);
+        const isSeason8 = isCampSeason8(selectedEvent.label) || isCampSeason8(selectedEvent.urlSlug);
+        const dateSpecific = isSeason7 || isSeason8;
         const date = dateSpecific ? body.date : null;
-        if (dateSpecific && (!validIsoDate(date) || date < CAMP_SEASON_7_START_DATE)) {
-          fail("O Camp Season 7 aceita links a partir de 15/11/2026. Informe uma data válida.");
+        const startDate = isSeason8 ? CAMP_SEASON_8_START_DATE : CAMP_SEASON_7_START_DATE;
+        if (dateSpecific && (!validIsoDate(date) || date < startDate)) {
+          const errorMessage = isSeason8
+            ? "O Camp Season 8 aceita links a partir de 25/01/2027. Informe uma data válida."
+            : "O Camp Season 7 aceita links a partir de 15/11/2026. Informe uma data válida.";
+          fail(errorMessage);
         }
         const eventId = dateSpecific ? selectedEvent.id : null;
         const id = dateSpecific ? linkKey(eventType, schedule, date, eventId) : linkKey(eventType, schedule);
@@ -225,8 +238,11 @@ function createEventAccessHandler({ getAdmin, verifyFirebaseUser, now = Date.now
         if (!expiresAt) return { ...base, status: "needs_review" };
         const details = { ...base, eventType, schedule, eventDate, expiresAt };
         if (now() >= Date.parse(expiresAt)) return { ...details, status: "expired" };
-        const dateSpecific = data.eventLinkDateScoped === true || isCampSeason7(data.title);
-        if (dateSpecific && (!validIsoDate(eventDate) || eventDate < CAMP_SEASON_7_START_DATE ||
+        const isSeason7 = isCampSeason7(data.title);
+        const isSeason8 = isCampSeason8(data.title);
+        const dateSpecific = data.eventLinkDateScoped === true || isSeason7 || isSeason8;
+        const startDate = isSeason8 ? CAMP_SEASON_8_START_DATE : isSeason7 ? CAMP_SEASON_7_START_DATE : null;
+        if (dateSpecific && (!validIsoDate(eventDate) || (startDate && eventDate < startDate) ||
             typeof data.adminEventId !== "string" || !ID.test(data.adminEventId))) {
           return { ...details, status: "not_configured" };
         }
@@ -252,9 +268,11 @@ function createEventAccessHandler({ getAdmin, verifyFirebaseUser, now = Date.now
 
 module.exports = {
   CAMP_SEASON_7_START_DATE,
+  CAMP_SEASON_8_START_DATE,
   bookingExpiry,
   createEventAccessHandler,
   isCampSeason7,
+  isCampSeason8,
   linkKey,
   normalizeEventType,
   normalizeSchedule,

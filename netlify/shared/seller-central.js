@@ -6,8 +6,10 @@ const { jsonResponse, parseJsonBody } = require("./token-purchase");
 const { normalizeSpecAvatar, normalizeSpecLetter, objectPathFromUrl } = require("./modo-liga-spec");
 const {
   CAMP_SEASON_7_START_DATE,
+  CAMP_SEASON_8_START_DATE,
   bookingExpiry,
   isCampSeason7,
+  isCampSeason8,
   linkKey,
   normalizeEventType,
   normalizeSchedule,
@@ -1177,10 +1179,11 @@ async function sellerOrderAccess(db, uid, requestedOrderId) {
       continue;
     }
 
-    const dateScoped = item.eventLinkDateScoped === true
-      || isCampSeason7(eventName)
-      || isCampSeason7(event.name);
-    if (dateScoped && date < CAMP_SEASON_7_START_DATE) {
+    const isSeason7 = isCampSeason7(eventName) || isCampSeason7(event.name);
+    const isSeason8 = isCampSeason8(eventName) || isCampSeason8(event.name) || isCampSeason8(event.urlSlug);
+    const dateScoped = item.eventLinkDateScoped === true || isSeason7 || isSeason8;
+    const startDate = isSeason8 ? CAMP_SEASON_8_START_DATE : isSeason7 ? CAMP_SEASON_7_START_DATE : null;
+    if (dateScoped && startDate && date < startDate) {
       access.push({ ...base, expiresAt, status: "not_configured" });
       continue;
     }

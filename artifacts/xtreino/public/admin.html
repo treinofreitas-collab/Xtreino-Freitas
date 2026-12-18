@@ -2157,7 +2157,7 @@
 
         /* Links dos eventos: carregamento sob demanda (somente ao navegar) */
         window.openEventLinksAdmin = function(opts) {
-            return import('./js/admin-event-links.mjs')
+            return import('./js/admin-event-links.mjs?v=camp-season-8-date-links-v1')
                 .then(function(m) { return m.openEventLinksAdmin(opts); })
                 .catch(function(e) {
                     console.error('Falha ao carregar Links dos eventos:', e);

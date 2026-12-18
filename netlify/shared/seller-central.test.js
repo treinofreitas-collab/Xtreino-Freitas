@@ -273,6 +273,43 @@ test("date-specific seller links use the purchased Season 7 date and hour", asyn
   assert.equal(result.access[0].eventDate, date);
 });
 
+test("date-specific seller links use the purchased Season 8 date and hour", async () => {
+  const orderId = "seller_vendorA_season812345";
+  const date = "2027-01-25";
+  database = makeDatabase({
+    "users/vendor-a": { role: "Vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    [`seller_orders/${orderId}`]: {
+      sellerUid: "vendor-a",
+      paymentStatus: "paid",
+      fulfillment: "booking",
+      items: [{
+        eventId: "season-8-event",
+        eventName: "CAMPEONATO SEASON 8",
+        date,
+        hour: "19:00",
+        quantity: 1,
+      }],
+    },
+    "adminEvents/season-8-event": {
+      name: "CAMPEONATO SEASON 8 - R$ 1.500,00",
+      urlSlug: "camp-s8",
+      eventType: "camp-freitas",
+    },
+    [`event_access_links/camp-freitas__season-8-event__${date}__19h`]: {
+      eventType: "camp-freitas", schedule: "19h", date, eventId: "season-8-event",
+      url: "https://example.test/season8", active: true,
+    },
+  });
+
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-order-access", orderId,
+  });
+  assert.equal(result.access[0].status, "available");
+  assert.equal(result.access[0].url, "https://example.test/season8");
+  assert.equal(result.access[0].eventDate, date);
+});
+
 test("seller payment refresh returns only the requesting seller's order statuses", async () => {
   database = makeDatabase({
     "users/vendor-a": { role: "Vendedor" },

@@ -17,5 +17,5 @@ test('Camp Season 8 starts reservations on 25/01/2027 across the booking flow', 
   assert.match(availability, /isCampSeason8\(config\) && date < CAMP_SEASON_8_START_DATE/);
   assert.match(purchase, /const CAMP_SEASON_8_START_DATE = "2027-01-25"/);
   assert.match(purchase, /isSeason8 && date < CAMP_SEASON_8_START_DATE/);
-  assert.match(homepage, /camp-season-8-start-20270125-v1/);
+  assert.match(homepage, /camp-season-8-start-20270125-date-links-v2/);
 });

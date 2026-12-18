@@ -237,8 +237,8 @@ async function eventPrice(db, registration, forcePay = false, reads = new Map())
   if (isSeason8 && date < CAMP_SEASON_8_START_DATE) {
     fail("As reservas para o Camp Season 8 começam em 25/01/2027.", 400);
   }
-  if (registration.eventLinkDateScoped === true && (!adminEventId || !isSeason7)) {
-    fail("Não foi possível validar o evento do Camp Season 7.", 400);
+  if (registration.eventLinkDateScoped === true && (!adminEventId || (!isSeason7 && !isSeason8))) {
+    fail("Não foi possível validar os links por data deste evento.", 400);
   }
   const defaults = { "modo-liga": 3, "camp-freitas": 8, "camp-final": 100, "semanal-freitas": 3.5, "xtreino-tokens": 1 };
   if (!config && !(type in defaults)) fail("Evento não encontrado.", 404);
