@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.resolve(__dirname, "../../artifacts/xtreino/public/script.js"), "utf8");
-const start = source.indexOf("async function checkMultipleSlotAvailability(");
+const start = source.indexOf("function getAvailabilityFailureMessage(");
 const end = source.indexOf("async function updateOccupiedAndRefreshButtons(", start);
 assert.ok(start >= 0 && end > start);
 function checkWith(fetch) {

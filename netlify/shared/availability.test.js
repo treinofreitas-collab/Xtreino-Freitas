@@ -121,11 +121,11 @@ test("availability rejects malformed team candidates", () => {
   }), /Lista de times inválida/);
 });
 
-test("Camp Season 7 keeps 17 November closed and opens bookings on 18 November", async () => {
+test("Camp Season 7 keeps dates before 21 December closed and opens bookings on 21 December", async () => {
   const eventId = "season-7-event";
   const eventConfig = {
     [`adminEvents/${eventId}`]: {
-      name: "CAMPEONATO SEASON 7 - INÍCIO: 18/11",
+      name: "CAMPEONATO SEASON 7 - INÍCIO: 21/12",
       eventType: "camp-freitas",
       status: "Aberto",
       vagas: 15,
@@ -139,21 +139,21 @@ test("Camp Season 7 keeps 17 November closed and opens bookings on 18 November",
   };
   const beforeStart = await checkAvailability(database(eventConfig), {
     ...campRequest,
-    date: "2026-11-17",
+    date: "2026-12-20",
   });
   assert.equal(beforeStart.available, false);
-  assert.match(beforeStart.message, /18\/11\/2026/);
+  assert.match(beforeStart.message, /21\/12\/2026/);
 
   const onStartDateDb = database(eventConfig);
   const onStartDate = await checkAvailability(onStartDateDb, {
     ...campRequest,
-    date: "2026-11-18",
+    date: "2026-12-21",
   });
   assert.equal(onStartDate.available, true);
   assert.ok(onStartDateDb.reads.some(read => read.name === "adminEvents" && read.id === eventId));
 });
 
-test("Camp Season 7 cutoff does not block other events on November 17", async () => {
+test("Camp Season 7 cutoff does not block other events on December 20", async () => {
   const db = database({
     "adminEvents/regular-event": {
       name: "TREINO FREITAS",
@@ -164,7 +164,7 @@ test("Camp Season 7 cutoff does not block other events on November 17", async ()
   });
   const result = await checkAvailability(db, {
     ...request,
-    date: "2026-11-17",
+    date: "2026-12-20",
     eventType: "treino-freitas",
     adminEventId: "regular-event",
     selectedTimes: ["Terça - 19h"],
@@ -174,7 +174,7 @@ test("Camp Season 7 cutoff does not block other events on November 17", async ()
 
 test("availability does not count Modo Liga registrations against Camp Season 7 when they share eventType", async () => {
   const campId = "camp-season-7-event";
-  const campName = "CAMPEONATO SEASON 7 - INÍCIO: 18/11";
+  const campName = "CAMPEONATO SEASON 7 - INÍCIO: 21/12";
   const eventConfig = {
     [`adminEvents/${campId}`]: {
       name: campName,
@@ -185,7 +185,7 @@ test("availability does not count Modo Liga registrations against Camp Season 7 
   };
   const campRequest = {
     ...request,
-    date: "2026-11-18",
+    date: "2026-12-21",
     eventType: "modo-liga",
     adminEventId: campId,
     selectedTimes: ["Quarta - 20h"],
@@ -576,7 +576,7 @@ test("legacy event_type lock fields stay scoped and recognize Modo Liga aliases"
 test("dynamic-event locks stay scoped to the selected event ID", async () => {
   const eventId = "Season7Document";
   const eventType = "modo-liga";
-  const date = "2026-12-05";
+  const date = "2026-12-21";
   const request = {
     date,
     eventType,

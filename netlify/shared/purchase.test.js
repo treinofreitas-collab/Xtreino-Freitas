@@ -886,25 +886,25 @@ test("Solo purchase pricing honors existing name-scoped date locks", async () =>
   }), /Horário indisponível/);
 });
 
-test("Camp Season 7 uses its exact catalog event and rejects bookings before 18/11/2026", async () => {
+test("Camp Season 7 uses its exact catalog event and rejects bookings before 21/12/2026", async () => {
   currentDb = fakeDatabase({
     "adminEvents/camp-freitas": { name: "Camp Freitas", eventType: "camp-freitas", preco: 8, status: "Aberto" },
     "adminEvents/Season7Event": {
-      name: "CAMPEONATO SEASON 7 - INÍCIO: 18/11",
+      name: "CAMPEONATO SEASON 7 - INÍCIO: 21/12",
       eventType: "camp-freitas", preco: 3, status: "Aberto",
     },
   });
   const registration = {
     eventType: "camp-freitas", adminEventId: "Season7Event", eventLinkDateScoped: true,
-    title: "CAMPEONATO SEASON 7 - INÍCIO: 18/11 - Slot 1",
-    date: "2026-11-17", schedule: "Quarta - 19h",
+    title: "CAMPEONATO SEASON 7 - INÍCIO: 21/12 - Slot 1",
+    date: "2026-12-20", schedule: "Domingo - 19h",
   };
-  await assert.rejects(eventPrice(currentDb, registration), /começam em 18\/11\/2026/);
-  registration.date = "2026-11-18";
+  await assert.rejects(eventPrice(currentDb, registration), /começam em 21\/12\/2026/);
+  registration.date = "2026-12-21";
   assert.equal((await eventPrice(currentDb, registration)).cents, 300);
 });
 
-test("Camp Season 7 purchase cutoff does not reject other events on November 17", async () => {
+test("Camp Season 7 purchase cutoff does not reject other events on December 20", async () => {
   currentDb = fakeDatabase({
     "adminEvents/regular-event": {
       name: "TREINO FREITAS", eventType: "treino-freitas", preco: 3, status: "Aberto",
@@ -913,7 +913,7 @@ test("Camp Season 7 purchase cutoff does not reject other events on November 17"
   const price = await eventPrice(currentDb, {
     eventType: "treino-freitas",
     adminEventId: "regular-event",
-    date: "2026-11-17",
+    date: "2026-12-20",
     schedule: "Terça - 19h",
   });
   assert.equal(price.cents, 300);
