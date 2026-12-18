@@ -153,6 +153,37 @@ test("Camp Season 7 keeps dates before 21 December closed and opens bookings on 
   assert.ok(onStartDateDb.reads.some(read => read.name === "adminEvents" && read.id === eventId));
 });
 
+test("Camp Season 8 keeps dates before 25 January closed and opens reservations on that date", async () => {
+  const eventId = "season-8-event";
+  const eventConfig = {
+    [`adminEvents/${eventId}`]: {
+      name: "CAMPEONATO SEASON 8 - R$ 1.500,00",
+      eventType: "camp-freitas",
+      urlSlug: "camp-s8",
+      status: "Aberto",
+      vagas: 12,
+    },
+  };
+  const campRequest = {
+    ...request,
+    eventType: "camp-freitas",
+    adminEventId: eventId,
+    selectedTimes: ["Quarta - 19h"],
+  };
+  const beforeStart = await checkAvailability(database(eventConfig), {
+    ...campRequest,
+    date: "2027-01-24",
+  });
+  assert.equal(beforeStart.available, false);
+  assert.match(beforeStart.message, /25\/01\/2027/);
+
+  const onStartDate = await checkAvailability(database(eventConfig), {
+    ...campRequest,
+    date: "2027-01-25",
+  });
+  assert.equal(onStartDate.available, true);
+});
+
 test("Camp Season 7 cutoff does not block other events on December 20", async () => {
   const db = database({
     "adminEvents/regular-event": {

@@ -14327,6 +14327,9 @@ function validateEventForm(category) {
     if (urlType === 'camp-season-7' && (category !== 'camp' || !isCampSeason7EventName(name))) {
         return 'A URL /camp-season-7 só pode ser usada pelo evento Camp Season 7.';
     }
+    if (urlType === 'camp-season-8' && (category !== 'camp' || !isCampSeason8EventName(name))) {
+        return 'A URL /camp-s8 só pode ser usada pelo evento Camp Season 8.';
+    }
     if (urlType === 'intensivo-freitas' && (category !== 'diario' || !isIntensivoFreitasEventName(name))) {
         return 'A URL /intensivo só pode ser usada pelo evento Intensivo Freitas na categoria Diário.';
     }
@@ -14361,6 +14364,11 @@ function onEvtUrlTypeChange() {
 function isCampSeason7EventName(value) {
     const normalized = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     return normalized.includes('camp') && /\bseason\s*7\b/.test(normalized);
+}
+
+function isCampSeason8EventName(value) {
+    const normalized = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return normalized.includes('camp') && /\bseason\s*8\b/.test(normalized);
 }
 
 function isIntensivoFreitasEventName(value) {
@@ -14478,14 +14486,15 @@ async function saveEventForm() {
     const entrada = document.getElementById('evtEntrada').value;
     const selectedUrlType = (document.getElementById('evtEventType')?.value || '').trim();
     const usesCampSeason7Url = selectedUrlType === 'camp-season-7';
+    const usesCampSeason8Url = selectedUrlType === 'camp-season-8';
     const usesIntensivoFreitasUrl = selectedUrlType === 'intensivo-freitas';
     const usesDiarioSoloUrl = selectedUrlType === 'diario-solo';
 
     const data = {
         category,
         name: document.getElementById('evtName').value.trim(),
-        eventType: usesCampSeason7Url ? 'camp-freitas' : (usesIntensivoFreitasUrl || usesDiarioSoloUrl) ? null : (selectedUrlType || null),
-        urlSlug: usesCampSeason7Url ? 'camp-season-7' : usesIntensivoFreitasUrl ? 'intensivo' : usesDiarioSoloUrl ? 'solo' : null,
+        eventType: (usesCampSeason7Url || usesCampSeason8Url) ? 'camp-freitas' : (usesIntensivoFreitasUrl || usesDiarioSoloUrl) ? null : (selectedUrlType || null),
+        urlSlug: usesCampSeason7Url ? 'camp-season-7' : usesCampSeason8Url ? 'camp-s8' : usesIntensivoFreitasUrl ? 'intensivo' : usesDiarioSoloUrl ? 'solo' : null,
         tipo: document.getElementById('evtTipo').value,
         modo: document.getElementById('evtModo').value,
         formato: (document.getElementById('evtFormato')?.value || 'MISTO').toUpperCase(),
@@ -14673,6 +14682,8 @@ async function editEventItem(eventId) {
         if (evtEventTypeEl) {
             if (ev.urlSlug === 'camp-season-7' || (ev.category === 'camp' && isCampSeason7EventName(ev.name))) {
                 evtEventTypeEl.value = 'camp-season-7';
+            } else if (ev.urlSlug === 'camp-s8' || (ev.category === 'camp' && isCampSeason8EventName(ev.name))) {
+                evtEventTypeEl.value = 'camp-season-8';
             } else if (ev.urlSlug === 'intensivo' || (ev.category === 'diario' && isIntensivoFreitasEventName(ev.name))) {
                 evtEventTypeEl.value = 'intensivo-freitas';
             } else if (ev.urlSlug === 'solo') {

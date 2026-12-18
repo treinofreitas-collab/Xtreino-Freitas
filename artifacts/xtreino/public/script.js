@@ -4523,6 +4523,7 @@ const scheduleConfig =
     // 'camisa': { label: 'Camisa Oficial Org Freitas', price: 89.90, isProduct: true }
 };
 const CAMP_SEASON_7_START_DATE = '2026-12-21';
+const CAMP_SEASON_8_START_DATE = '2027-01-25';
 
 function isCampSeason7Name(value) {
     const name = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -4531,6 +4532,16 @@ function isCampSeason7Name(value) {
 
 function isCampSeason7ScheduleConfig(config) {
     return config?.dateScopedEventLinks === true && isCampSeason7Name(config.label);
+}
+
+function isCampSeason8Name(value) {
+    const name = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return name.includes('camp') && (/\bseason\s*8\b/.test(name) || name.includes('camp-s8'));
+}
+
+function isCampSeason8ScheduleConfig(config) {
+    return String(config?.urlSlug || '').trim().replace(/^\/+/, '').toLowerCase() === 'camp-s8'
+        || isCampSeason8Name(config?.label || config?.name || config?.title);
 }
 
 function campSeason7ModalLabel(value) {
@@ -5426,8 +5437,10 @@ function openScheduleModal(eventType, options = {}) {
         const todayStr = window.BrasiliaTime.dateKey();
         const activeConfig = getActiveScheduleConfig(eventType);
         dateInput.removeAttribute('max');
-        if (isCampSeason7ScheduleConfig(activeConfig)) {
-            const startDate = activeConfig.startDate || CAMP_SEASON_7_START_DATE;
+        if (isCampSeason7ScheduleConfig(activeConfig) || isCampSeason8ScheduleConfig(activeConfig)) {
+            const startDate = isCampSeason8ScheduleConfig(activeConfig)
+                ? (activeConfig.startDate || CAMP_SEASON_8_START_DATE)
+                : (activeConfig.startDate || CAMP_SEASON_7_START_DATE);
             dateInput.min = startDate;
             dateInput.value = todayStr > startDate ? todayStr : startDate;
             updateSelectedDate();
@@ -5961,6 +5974,9 @@ function isValidScheduleDate(dateStr, eventType) {
     if (isCampSeason7ScheduleConfig(activeConfig)) {
         return dateStr >= (activeConfig.startDate || CAMP_SEASON_7_START_DATE);
     }
+    if (isCampSeason8ScheduleConfig(activeConfig)) {
+        return dateStr >= (activeConfig.startDate || CAMP_SEASON_8_START_DATE);
+    }
     if (eventType === 'camp-freitas') {
         // Prioridade: manter suporte a semifinais já definidas
         const dateIso = dateStr || '';
@@ -6017,6 +6033,7 @@ async function renderScheduleTimes() {
         let msg = 'Esta data não está disponível para este evento.';
         if (eventType === 'xtreino-tokens') msg = 'Agendamentos não disponíveis em datas passadas.';
         else if (isCampSeason7ScheduleConfig(getActiveScheduleConfig(eventType))) msg = 'As vagas do Camp Season 7 estão disponíveis a partir de 21/12/2026.';
+        else if (isCampSeason8ScheduleConfig(getActiveScheduleConfig(eventType))) msg = 'As vagas do Camp Season 8 estão disponíveis a partir de 25/01/2027.';
         else if (eventType === 'camp-freitas') msg = 'Camp Freitas (Semifinal) disponível somente em 22/11 e 23/11 às 17h.';
         else if (eventType === 'camp-final') msg = 'Vaga Direto na Final disponível apenas em 28/11 às 18h.';
         timesWrap.innerHTML = `<p class="text-red-500 text-center py-4">${msg}</p>`;
@@ -11371,6 +11388,7 @@ async function loadDynamicEvents() {
         const cards = docsSorted.map(d => {
             const ev = d.data();
             const isSeason7 = isCampSeason7Name(ev.name);
+            const isSeason8 = isCampSeason8Name(ev.name) || ev.urlSlug === 'camp-s8';
             const displayName = isSeason7 ? campSeason7ModalLabel(ev.name) : (ev.name || 'Evento');
             const associationPlanType = getAssociationPlanType(ev.eventType, d.id, ev.name);
             const associationPlansButton = associationPlanType
@@ -11396,6 +11414,7 @@ async function loadDynamicEvents() {
                 adminEventId: d.id,
                 dateScopedEventLinks: isSeason7,
                 ...(isSeason7 ? { startDate: CAMP_SEASON_7_START_DATE } : {}),
+                ...(isSeason8 ? { startDate: CAMP_SEASON_8_START_DATE } : {}),
                 slots: ['14h','15h','16h','17h','18h','19h','20h','21h','22h','23h'],
             };
             // Alias pelo tipo canônico para que overrides de schedule_overrides batem corretamente

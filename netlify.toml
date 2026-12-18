@@ -87,6 +87,11 @@
   status = 200
 
 [[redirects]]
+  from = "/camp-s8"
+  to = "/evento.html?slug=camp-s8"
+  status = 200
+
+[[redirects]]
   from = "/campeonato"
   to = "/evento.html"
   status = 200

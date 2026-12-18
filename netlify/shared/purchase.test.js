@@ -904,6 +904,29 @@ test("Camp Season 7 uses its exact catalog event and rejects bookings before 21/
   assert.equal((await eventPrice(currentDb, registration)).cents, 300);
 });
 
+test("Camp Season 8 accepts purchases for dates from 25/01/2027 and rejects earlier dates", async () => {
+  currentDb = fakeDatabase({
+    "adminEvents/camp-freitas": { name: "Camp Freitas", eventType: "camp-freitas", preco: 8, status: "Aberto" },
+    "adminEvents/DSAa1JRuVhlEg4MZkKtt": {
+      name: "CAMPEONATO SEASON 8 - R$ 1.500,00",
+      eventType: "camp-freitas",
+      urlSlug: "camp-s8",
+      preco: 5,
+      status: "Aberto",
+    },
+  });
+  const registration = {
+    eventType: "camp-freitas",
+    adminEventId: "DSAa1JRuVhlEg4MZkKtt",
+    title: "CAMPEONATO SEASON 8",
+    date: "2027-01-24",
+    schedule: "Domingo - 19h",
+  };
+  await assert.rejects(eventPrice(currentDb, registration), /começam em 25\/01\/2027/);
+  registration.date = "2027-01-25";
+  assert.equal((await eventPrice(currentDb, registration)).cents, 500);
+});
+
 test("Camp Season 7 purchase cutoff does not reject other events on December 20", async () => {
   currentDb = fakeDatabase({
     "adminEvents/regular-event": {

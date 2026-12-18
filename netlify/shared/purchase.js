@@ -28,6 +28,7 @@ const {
 } = require("./modo-liga-spec");
 const { isDeepStrictEqual } = require("node:util");
 const CAMP_SEASON_7_START_DATE = "2026-12-21";
+const CAMP_SEASON_8_START_DATE = "2027-01-25";
 
 function fail(message, statusCode = 409) {
   const error = new Error(message);
@@ -113,6 +114,11 @@ function associationProgramForEvent(eventType, eventId, eventName, urlSlug) {
 function isCampSeason7(value) {
   const normalized = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   return normalized.includes("camp") && /\bseason\s*7\b/.test(normalized);
+}
+
+function isCampSeason8(value) {
+  const normalized = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return normalized.includes("camp") && (/\bseason\s*8\b/.test(normalized) || normalized.includes("camp-s8"));
 }
 
 function validIsoDate(value) {
@@ -226,6 +232,10 @@ async function eventPrice(db, registration, forcePay = false, reads = new Map())
   const isSeason7 = isCampSeason7(config?.name || registration.title);
   if (isSeason7 && date < CAMP_SEASON_7_START_DATE) {
     fail("As inscrições para o Camp Season 7 começam em 21/12/2026.", 400);
+  }
+  const isSeason8 = [config?.name, config?.urlSlug, registration.title].some(isCampSeason8);
+  if (isSeason8 && date < CAMP_SEASON_8_START_DATE) {
+    fail("As reservas para o Camp Season 8 começam em 25/01/2027.", 400);
   }
   if (registration.eventLinkDateScoped === true && (!adminEventId || !isSeason7)) {
     fail("Não foi possível validar o evento do Camp Season 7.", 400);

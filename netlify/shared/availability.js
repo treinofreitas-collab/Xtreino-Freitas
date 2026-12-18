@@ -1,5 +1,6 @@
 const UNAVAILABLE_MESSAGE = "Não foi possível confirmar as vagas agora. Nenhuma cobrança foi iniciada. Tente novamente.";
 const CAMP_SEASON_7_START_DATE = "2026-12-21";
+const CAMP_SEASON_8_START_DATE = "2027-01-25";
 const ACTIVE_STATUSES = new Set(["paid", "confirmed", "approved", "lisagem_gratis"]);
 const DEFAULT_CAPACITIES = {
   "modo-liga": 15, acesso: 15, "camp-final": 2, "camp-freitas": 12,
@@ -30,6 +31,16 @@ function isCampSeason7(config) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
   return name.includes("camp") && /\bseason\s*7\b/.test(name);
+}
+
+function isCampSeason8(config) {
+  const name = [config?.name, config?.label, config?.title, config?.urlSlug]
+    .filter(Boolean)
+    .join(" ")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return name.includes("camp") && (/\bseason\s*8\b/.test(name) || name.includes("camp-s8"));
 }
 
 function isIntensivoFreitas(config) {
@@ -174,6 +185,9 @@ async function checkAvailability(db, body) {
   }
   if (isCampSeason7(config) && date < CAMP_SEASON_7_START_DATE) {
     return { available: false, message: "As vagas do Camp Season 7 estão disponíveis a partir de 21/12/2026." };
+  }
+  if (isCampSeason8(config) && date < CAMP_SEASON_8_START_DATE) {
+    return { available: false, message: "As vagas do Camp Season 8 estão disponíveis a partir de 25/01/2027." };
   }
 
   const isModoLiga = [
