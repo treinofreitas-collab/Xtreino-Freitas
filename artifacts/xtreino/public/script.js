@@ -11544,15 +11544,19 @@ function associationPlanSavings(program, plan) {
 
 async function getAssociationWallet(force = false) {
     const user = window.firebaseAuth?.currentUser;
-    if (!user?.uid || !window.firebaseDb) return null;
+    if (!user?.uid) return null;
     const cached = window._associationWalletCache;
     if (!force && cached?.uid === user.uid && Date.now() - cached.loadedAt < 10000) {
         return cached.data;
     }
     try {
-        const { doc, getDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
-        const snapshot = await getDoc(doc(window.firebaseDb, 'association_wallets', user.uid));
-        const data = snapshot.exists() ? snapshot.data() : { balances: {}, lots: {} };
+        const response = await authenticatedPaymentFetch('/.netlify/functions/get-association-account', {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Não foi possível consultar suas vagas de associado.');
+        const data = result.wallet || { balances: {}, lots: {} };
         window._associationWalletCache = { uid: user.uid, loadedAt: Date.now(), data };
         return data;
     } catch (error) {

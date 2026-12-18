@@ -3606,26 +3606,34 @@ async function loadAssociationCredits() {
     if (ligaBalance) ligaBalance.textContent = '…';
     if (historyContainer) historyContainer.innerHTML = '<p class="text-sm text-gray-500">Carregando seu histórico…</p>';
     try {
-        const walletSnapshot = await getDoc(doc(db, 'association_wallets', currentUser.uid));
-        const wallet = walletSnapshot.exists() ? walletSnapshot.data() : {};
+        const idToken = await currentUser.getIdToken();
+        const response = await fetch('/.netlify/functions/get-association-account', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ includeOrders: true }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Não foi possível carregar suas vagas agora.');
+        const wallet = result.wallet || {};
         const balances = wallet.balances || {};
         if (freitasBalance) freitasBalance.textContent = String(Math.max(0, Number(balances['treino-freitas'] || 0)));
         if (ligaBalance) ligaBalance.textContent = String(Math.max(0, Number(balances['modo-liga'] || 0)));
 
-        const orders = await fetchUserDocs('association_orders', 100, true);
-        const sortedOrders = orders
+        const sortedOrders = (Array.isArray(result.orders) ? result.orders : [])
             .slice()
-            .sort((a, b) => Number(b.data?.createdAtMs || 0) - Number(a.data?.createdAtMs || 0));
+            .sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0));
         if (!historyContainer) return;
         if (!sortedOrders.length) {
             historyContainer.innerHTML = '<p class="text-sm text-gray-500">Nenhuma compra de plano registrada.</p>';
             return;
         }
         historyContainer.innerHTML = sortedOrders.slice(0, 20).map(order => {
-            const data = order.data || {};
+            const data = order || {};
             const program = data.program === 'modo-liga' ? 'Modo Liga' : 'Treino Freitas';
-            const date = data.createdAt?.toDate?.()
-                || (data.createdAtMs ? new Date(data.createdAtMs) : null);
+            const date = data.createdAtMs ? new Date(data.createdAtMs) : null;
             const dateLabel = date && !Number.isNaN(date.getTime())
                 ? date.toLocaleDateString('pt-BR')
                 : 'Data não disponível';
@@ -3640,6 +3648,8 @@ async function loadAssociationCredits() {
         }).join('');
     } catch (error) {
         console.error('[Associação] Falha ao carregar saldo:', error?.code || error?.name || 'unknown');
+        if (freitasBalance) freitasBalance.textContent = '—';
+        if (ligaBalance) ligaBalance.textContent = '—';
         if (historyContainer) historyContainer.innerHTML = '<p class="text-sm text-red-600">Não foi possível carregar suas vagas agora. Tente novamente.</p>';
     }
 }
