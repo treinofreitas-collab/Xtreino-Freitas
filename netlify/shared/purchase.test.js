@@ -79,6 +79,7 @@ const {
   preparePurchase,
   completePurchase,
   payPurchaseWithTokens,
+  payPurchaseWithAssociationCredits,
   eventPrice,
   safeBackUrl,
   assertCanConfirm,
@@ -1078,6 +1079,88 @@ test("new token events confirm all dates/hours and allocate the coupon total in 
   assert.equal(currentDb.read("registrations/b").tokensUsed, 1.5);
   assert.equal(currentDb.read("orders/event_tokens_multi").quantity, 2);
   assert.equal(currentDb.read("purchase_checkouts/tokens_multi").couponId, "half");
+});
+
+test("association credits confirm eligible event reservations atomically without debiting tokens", async () => {
+  currentDb = fakeDatabase({
+    "users/buyer": { tokens: 17 },
+    "adminEvents/xtreino-tokens": { name: "Treino Freitas", preco: 1, status: "Aberto" },
+    "association_wallets/buyer": {
+      balances: { "treino-freitas": 3, "modo-liga": 0 },
+      lots: {
+        "treino-freitas": [
+          { orderId: "oldest", createdAtMs: 1, remaining: 2 },
+          { orderId: "newer", createdAtMs: 2, remaining: 1 },
+        ],
+      },
+    },
+    "registrations/assoc_reg": {
+      userId: "buyer",
+      status: "pending",
+      eventType: "xtreino-tokens",
+      date: "2026-10-14",
+      schedule: "Quarta - 19h",
+      external_reference: "association_credits_use1",
+    },
+  });
+  const body = { external_reference: "association_credits_use1" };
+  assert.deepEqual(await payPurchaseWithAssociationCredits("buyer", body), {
+    status: "paid",
+    balance: 17,
+    associationCreditsBalance: 2,
+  });
+  assert.equal(currentDb.read("users/buyer").tokens, 17);
+  assert.equal(currentDb.read("registrations/assoc_reg").paidWithAssociationCredits, true);
+  assert.equal(currentDb.read("registrations/assoc_reg").associationProgram, "treino-freitas");
+  assert.equal(currentDb.read("registrations/assoc_reg").tokensUsed, undefined);
+  assert.equal(currentDb.read("association_wallets/buyer").balances["treino-freitas"], 2);
+  assert.deepEqual(currentDb.read("association_wallets/buyer").lots["treino-freitas"], [
+    { orderId: "oldest", createdAtMs: 1, remaining: 1 },
+    { orderId: "newer", createdAtMs: 2, remaining: 1 },
+  ]);
+  assert.equal(currentDb.read("orders/event_association_credits_use1").amount, 0);
+  assert.equal(currentDb.transactionCount, 1);
+  assert.equal((await payPurchaseWithAssociationCredits("buyer", body)).status, "already_paid");
+  assert.equal(currentDb.read("association_wallets/buyer").balances["treino-freitas"], 2);
+});
+
+test("association credits cannot be used for Diário Solo, Intensivo or FWC events", async () => {
+  for (const [id, name, urlSlug] of [
+    ["diario-solo-freitas", "Diário Solo Freitas", "solo"],
+    ["intensivo-freitas", "Intensivo Freitas", "intensivo"],
+    ["fwc-freitas", "FWC - Freitas World Champions", "fwc"],
+  ]) {
+    currentDb = fakeDatabase({
+      "users/buyer": { tokens: 0 },
+      [`adminEvents/${id}`]: {
+        name,
+        urlSlug,
+        eventType: "xtreino-tokens",
+        preco: 2,
+        status: "Aberto",
+      },
+      "association_wallets/buyer": {
+        balances: { "treino-freitas": 10 },
+        lots: { "treino-freitas": [{ orderId: "package", createdAtMs: 1, remaining: 10 }] },
+      },
+      [`registrations/${id}-registration`]: {
+        userId: "buyer",
+        status: "pending",
+        eventType: "xtreino-tokens",
+        adminEventId: id,
+        title: name,
+        date: "2026-10-14",
+        schedule: "Quarta - 19h",
+        external_reference: `association_credits_${id}`,
+      },
+    });
+    await assert.rejects(
+      payPurchaseWithAssociationCredits("buyer", { external_reference: `association_credits_${id}` }),
+      /só podem ser usadas no Treino Freitas ou no Modo Liga/,
+    );
+    assert.equal(currentDb.read("association_wallets/buyer").balances["treino-freitas"], 10);
+    assert.equal(currentDb.read(`registrations/${id}-registration`).status, "pending");
+  }
 });
 
 test("optimized token retries, including concurrent requests, debit only once", async () => {

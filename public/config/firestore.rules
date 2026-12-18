@@ -203,6 +203,22 @@ service cloud.firestore {
       allow update, delete: if canReadAll();
     }
 
+    // Associação: pagamentos e alterações de saldo são feitos somente pelo servidor.
+    match /association_checkouts/{id} { allow read, write: if false; }
+    match /association_payment_receipts/{id} { allow read, write: if false; }
+    match /association_wallets/{userId} {
+      allow read: if isSelf(userId);
+      allow create, update, delete: if false;
+    }
+    match /association_orders/{orderId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+    match /association_credit_usages/{usageId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
     // highlights: gerente e designer podem editar
     match /highlights/{highlightId} {
       allow read: if true;

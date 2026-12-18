@@ -350,12 +350,14 @@ function setupEventListeners() {
     const ordersTab = document.getElementById('ordersTab');
     const productsTab = document.getElementById('productsTab');
     const tokensTab = document.getElementById('tokensTab');
+    const associationsTab = document.getElementById('associationsTab');
     const profileTab = document.getElementById('profileTab');
     const affiliateTab = document.getElementById('affiliateTab');
     if (dashTab) dashTab.addEventListener('click', async () => await switchTab('dashboard'));
     if (ordersTab) ordersTab.addEventListener('click', async () => await switchTab('orders'));
     if (productsTab) productsTab.addEventListener('click', async () => await switchTab('products'));
     if (tokensTab) tokensTab.addEventListener('click', async () => await switchTab('tokens'));
+    if (associationsTab) associationsTab.addEventListener('click', async () => await switchTab('associations'));
     if (profileTab) profileTab.addEventListener('click', async () => await switchTab('profile'));
     if (affiliateTab) affiliateTab.addEventListener('click', async () => await switchTab('affiliate'));
 
@@ -440,6 +442,9 @@ async function switchTab(tabName) {
             break;
         case 'tokens':
             await loadMyTokens();
+            break;
+        case 'associations':
+            await loadAssociationCredits();
             break;
         case 'profile':
             loadProfile();
@@ -3585,6 +3590,58 @@ async function loadMyTokens() {
     
     // Carregar histórico de uso dos tokens
     loadTokenUsageHistory();
+}
+
+async function loadAssociationCredits() {
+    const freitasBalance = document.getElementById('associationFreitasBalance');
+    const ligaBalance = document.getElementById('associationLigaBalance');
+    const historyContainer = document.getElementById('associationPurchaseHistory');
+    if (!currentUser?.uid) {
+        if (freitasBalance) freitasBalance.textContent = '0';
+        if (ligaBalance) ligaBalance.textContent = '0';
+        if (historyContainer) historyContainer.innerHTML = '<p class="text-sm text-gray-500">Entre na sua conta para ver suas vagas.</p>';
+        return;
+    }
+    if (freitasBalance) freitasBalance.textContent = '…';
+    if (ligaBalance) ligaBalance.textContent = '…';
+    if (historyContainer) historyContainer.innerHTML = '<p class="text-sm text-gray-500">Carregando seu histórico…</p>';
+    try {
+        const walletSnapshot = await getDoc(doc(db, 'association_wallets', currentUser.uid));
+        const wallet = walletSnapshot.exists() ? walletSnapshot.data() : {};
+        const balances = wallet.balances || {};
+        if (freitasBalance) freitasBalance.textContent = String(Math.max(0, Number(balances['treino-freitas'] || 0)));
+        if (ligaBalance) ligaBalance.textContent = String(Math.max(0, Number(balances['modo-liga'] || 0)));
+
+        const orders = await fetchUserDocs('association_orders', 100, true);
+        const sortedOrders = orders
+            .slice()
+            .sort((a, b) => Number(b.data?.createdAtMs || 0) - Number(a.data?.createdAtMs || 0));
+        if (!historyContainer) return;
+        if (!sortedOrders.length) {
+            historyContainer.innerHTML = '<p class="text-sm text-gray-500">Nenhuma compra de plano registrada.</p>';
+            return;
+        }
+        historyContainer.innerHTML = sortedOrders.slice(0, 20).map(order => {
+            const data = order.data || {};
+            const program = data.program === 'modo-liga' ? 'Modo Liga' : 'Treino Freitas';
+            const date = data.createdAt?.toDate?.()
+                || (data.createdAtMs ? new Date(data.createdAtMs) : null);
+            const dateLabel = date && !Number.isNaN(date.getTime())
+                ? date.toLocaleDateString('pt-BR')
+                : 'Data não disponível';
+            const amount = (Number(data.amountCents || 0) / 100).toLocaleString('pt-BR', {
+                style: 'currency', currency: 'BRL',
+            });
+            return `<article class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 p-4">
+                <div><p class="font-bold text-gray-900">${escapeHtml(data.planName || 'Plano de associado')} · ${program}</p>
+                    <p class="text-xs text-gray-500">${dateLabel} · ${Number(data.credits || 0)} vagas adicionadas</p></div>
+                <p class="font-bold text-teal-700">${amount}</p>
+            </article>`;
+        }).join('');
+    } catch (error) {
+        console.error('[Associação] Falha ao carregar saldo:', error?.code || error?.name || 'unknown');
+        if (historyContainer) historyContainer.innerHTML = '<p class="text-sm text-red-600">Não foi possível carregar suas vagas agora. Tente novamente.</p>';
+    }
 }
 
 // Função checkAndSyncTokens removida para evitar reset do saldo de tokens

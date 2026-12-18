@@ -88,7 +88,7 @@
         })();
     </script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=support-chat-layout-8">
+    <link rel="stylesheet" href="styles.css?v=association-plans-release-1">
     <link rel="stylesheet" href="mobile-optimizations.css?v=store-theme-2">
 </head>
 <body class="bg-white text-black enterprise-bg">
@@ -272,7 +272,12 @@
                             <div><strong>Modalidade:</strong> Misto | Squad | 2 quedas</div>
                         </div>
                     </div>
-                    <button onclick="abrirModalEquipe()" class="w-full btn-primary py-2 rounded-lg font-semibold">INSCREVER TIME</button>
+                    <div class="flex flex-col gap-2">
+                        <button onclick="abrirModalEquipe()" class="w-full btn-primary py-2 rounded-lg font-semibold">INSCREVER TIME</button>
+                        <button type="button" onclick="openAssociationPlansModal('treino-freitas')" class="w-full flex items-center justify-center gap-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 py-2 rounded-lg font-semibold text-sm transition-colors">
+                            <i class="fas fa-crown" aria-hidden="true"></i>Ver planos de associado
+                        </button>
+                    </div>
                 </article>
                 <article class="product-card">
                     <div class="product-media">
@@ -286,7 +291,12 @@
                             <div><strong>Modalidade:</strong> Misto | Squad | 2 quedas | 15 slots</div>
                         </div>
                     </div>
-                    <button onclick="openScheduleModal('modo-liga')" class="w-full btn-primary py-2 rounded-lg font-semibold">RESERVAR VAGA</button>
+                    <div class="flex flex-col gap-2">
+                        <button onclick="openScheduleModal('modo-liga')" class="w-full btn-primary py-2 rounded-lg font-semibold">RESERVAR VAGA</button>
+                        <button type="button" onclick="openAssociationPlansModal('modo-liga')" class="w-full flex items-center justify-center gap-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 py-2 rounded-lg font-semibold text-sm transition-colors">
+                            <i class="fas fa-crown" aria-hidden="true"></i>Ver planos de associado
+                        </button>
+                    </div>
                 </article>
                 <article class="product-card">
                     <div class="product-media">
@@ -1189,6 +1199,10 @@
                                             class="w-full bg-gradient-to-r from-yellow-400 to-yellow-500 hover:from-yellow-500 hover:to-yellow-600 text-yellow-900 py-3 px-4 rounded-xl font-bold transition-colors text-sm flex items-center justify-center gap-2">
                                         💎 Pagar com Tokens da Plataforma
                                     </button>
+                                    <button type="button" id="schedPayAssociationCredits" onclick="payScheduleWithAssociationCredits()"
+                                            class="w-full bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-amber-950 py-3 px-4 rounded-xl font-bold transition-colors text-sm hidden items-center justify-center gap-2">
+                                        <i class="fas fa-crown" aria-hidden="true"></i> Usar vagas do meu plano
+                                    </button>
                                     <button type="submit" id="schedSubmit"
                                             class="w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white py-3.5 px-4 rounded-xl font-bold transition-all text-sm flex items-center justify-center gap-2 shadow-lg">
                                         <i class="fas fa-qrcode text-xs"></i> Gerar QR Code Pix
@@ -1521,7 +1535,7 @@
         }
     </script>
     <script src="js/brasilia-time.js?v=brasilia-schedule-1"></script>
-    <script src="script.js?v=modo-liga-spec-01-02-2"></script>
+    <script src="script.js?v=association-plans-release-1"></script>
     
     <style>
         /* Esconder botões flutuantes no mobile quando modal estiver aberto */
@@ -1781,6 +1795,55 @@
             </button>
             <button id="confirmOkBtn" onclick="handleConfirmOk()" class="px-6 py-2 bg-blue-matte hover:bg-blue-700 text-white rounded-lg font-semibold transition-colors">
                 Confirmar
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Planos de associado -->
+<div id="associationPlansModal" class="fixed inset-0 bg-slate-950/70 z-[60] hidden items-center justify-center p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="associationPlansTitle" aria-describedby="associationPlansSubtitle" onclick="if(event.target === this) closeAssociationPlansModal()">
+    <div class="association-plans-dialog w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div class="association-plans-header">
+            <button type="button" data-association-plans-close onclick="closeAssociationPlansModal()" class="association-plans-close" aria-label="Fechar planos de associado">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+            <div class="association-plans-icon"><i class="fas fa-crown" aria-hidden="true"></i></div>
+            <div>
+                <h3 id="associationPlansTitle">Planos de associado</h3>
+                <p id="associationPlansSubtitle">Confira os pacotes mensais disponíveis.</p>
+            </div>
+        </div>
+        <div class="association-plans-body">
+            <p id="associationPlansWallet" class="association-plans-wallet hidden" aria-live="polite"></p>
+            <div id="associationPlansContent" class="association-plans-grid"></div>
+            <p class="association-plans-note">Compra avulsa pelo Pix, sem renovação automática. As vagas não expiram no momento. Na renovação manual, pode acumular até uma cota anterior, mantendo no máximo duas cotas do pacote comprado.</p>
+        </div>
+        <div class="association-plans-footer">
+            <button type="button" onclick="closeAssociationPlansModal()" class="association-plans-dismiss">Fechar</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Benefícios dos planos de associado -->
+<div id="associationBenefitsModal" class="association-benefits-modal fixed inset-0 z-[70] hidden items-center justify-center bg-slate-950/80 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="associationBenefitsTitle" aria-describedby="associationBenefitsDescription associationBenefitsPlanSummary" onclick="if(event.target === this) closeAssociationBenefitsModal()">
+    <div class="association-benefits-dialog w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div class="association-benefits-header">
+            <div class="association-benefits-header-icon"><i class="fas fa-crown" aria-hidden="true"></i></div>
+            <div class="association-benefits-heading">
+                <span>ASSOCIAÇÃO FREITAS</span>
+                <h3 id="associationBenefitsTitle">Benefícios do associado</h3>
+                <p id="associationBenefitsSubtitle">Conheça as vantagens do seu plano.</p>
+            </div>
+            <button type="button" data-association-benefits-close onclick="closeAssociationBenefitsModal()" aria-label="Fechar benefícios">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="association-benefits-content">
+            <p id="associationBenefitsDescription"></p>
+            <ul id="associationBenefitsList"></ul>
+            <p id="associationBenefitsPlanSummary" class="association-benefits-plan-summary"></p>
+            <button id="associationBenefitsPurchaseButton" type="button" class="association-benefits-purchase">
+                <i class="fas fa-qrcode" aria-hidden="true"></i> Comprar com Pix
             </button>
         </div>
     </div>

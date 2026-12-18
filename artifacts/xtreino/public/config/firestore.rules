@@ -322,6 +322,20 @@ service cloud.firestore {
     match /purchase_receipts/{id} { allow read, write: if false; }
     match /token_checkouts/{id} { allow read, write: if false; }
     match /token_credits/{id} { allow read, write: if false; }
+    match /association_checkouts/{id} { allow read, write: if false; }
+    match /association_payment_receipts/{id} { allow read, write: if false; }
+    match /association_wallets/{userId} {
+      allow read: if isSelf(userId);
+      allow create, update, delete: if false;
+    }
+    match /association_orders/{orderId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+    match /association_credit_usages/{usageId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
 
     // highlights: gerente e designer podem editar
     match /highlights/{highlightId} {

@@ -137,6 +137,9 @@
             <button id="tokensTab" class="tab-button border-transparent text-gray-500" style="padding:13px 14px;font-size:12px;font-weight:700;white-space:nowrap;border:none;background:transparent;cursor:pointer;color:rgba(255,255,255,0.5);border-bottom:2px solid transparent;flex-shrink:0">
                 🪙 Tokens
             </button>
+            <button id="associationsTab" class="tab-button border-transparent text-gray-500" style="padding:13px 14px;font-size:12px;font-weight:700;white-space:nowrap;border:none;background:transparent;cursor:pointer;color:rgba(255,255,255,0.5);border-bottom:2px solid transparent;flex-shrink:0">
+                👑 Associados
+            </button>
             <button id="profileTab" class="tab-button border-transparent text-gray-500" style="padding:13px 14px;font-size:12px;font-weight:700;white-space:nowrap;border:none;background:transparent;cursor:pointer;color:rgba(255,255,255,0.5);border-bottom:2px solid transparent;flex-shrink:0">
                 👤 Perfil
             </button>
@@ -806,6 +809,37 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+
+        <div id="associationsContent" class="tab-content hidden">
+            <div class="bg-white rounded-lg shadow-sm">
+                <div class="px-6 py-4 border-b border-gray-200">
+                    <h3 class="text-lg font-medium text-gray-900">Minhas vagas de associado</h3>
+                    <p class="mt-1 text-sm text-gray-500">Compra avulsa, sem renovação automática. As vagas não expiram no momento; na renovação manual, o saldo máximo é de duas cotas do pacote.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-6">
+                    <article class="rounded-xl border border-teal-200 bg-teal-50 p-5">
+                        <p class="text-sm font-semibold text-teal-800">Treino Freitas</p>
+                        <p id="associationFreitasBalance" class="mt-2 text-3xl font-black text-teal-900">—</p>
+                        <p class="text-xs text-teal-700">vagas disponíveis</p>
+                        <a href="index.html?associationPlans=treino-freitas" class="mt-3 inline-flex rounded-lg border border-teal-300 bg-white px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100">Ver planos</a>
+                    </article>
+                    <article class="rounded-xl border border-amber-200 bg-amber-50 p-5">
+                        <p class="text-sm font-semibold text-amber-800">Modo Liga</p>
+                        <p id="associationLigaBalance" class="mt-2 text-3xl font-black text-amber-900">—</p>
+                        <p class="text-xs text-amber-700">vagas disponíveis</p>
+                        <a href="index.html?associationPlans=modo-liga" class="mt-3 inline-flex rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-100">Ver planos</a>
+                    </article>
+                </div>
+                <div class="px-6 pb-6">
+                    <div class="mb-3">
+                        <h4 class="font-bold text-gray-900">Compras de planos</h4>
+                    </div>
+                    <div id="associationPurchaseHistory" class="space-y-3" aria-live="polite">
+                        <p class="text-sm text-gray-500">Carregando seu histórico…</p>
+                    </div>
                 </div>
             </div>
         </div>

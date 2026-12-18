@@ -1,6 +1,7 @@
 const { getAdmin } = require("./firebase-admin");
 const { toCents, validateApprovedPayment } = require("./token-purchase");
 const { findAffiliateRef } = require("./credit-token-order");
+const { consumeAssociationLots } = require("./association-purchases");
 const { syncPaidPurchaseRegistrationLogos } = require("./ranking-logo-sync");
 const {
   LINK_COLLECTION: RANKING_TEAM_LINK_COLLECTION,
@@ -87,6 +88,26 @@ function normalizeEventType(value) {
     .trim().toLowerCase().replace(/[\s_]+/g, "-");
   const aliases = { camp: "camp-freitas", "treino-modo-liga": "modo-liga", semanal: "semanal-freitas" };
   return validReference(aliases[normalized] || normalized);
+}
+
+function associationProgramForEventType(value) {
+  const type = normalizeEventType(String(value || ""));
+  if (["modo-liga", "liga", "acesso"].includes(type)) return "modo-liga";
+  if (["xtreino-tokens", "treino-freitas"].includes(type)) return "treino-freitas";
+  return null;
+}
+
+function associationProgramForEvent(eventType, eventId, eventName, urlSlug) {
+  const identifiers = [eventId, eventName, urlSlug].map(value =>
+    String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(),
+  );
+  if (identifiers.some(value =>
+    /diario[\s_-]*solo/.test(value)
+    || /intensivo/.test(value)
+    || /\b(fwc|fxw|fwx)\b/.test(value)
+    || value.includes("freitas world champions")
+  )) return null;
+  return associationProgramForEventType(eventType);
 }
 
 function isCampSeason7(value) {
@@ -245,7 +266,14 @@ async function eventPrice(db, registration, forcePay = false, reads = new Map())
   }
   const cents = toCents(free ? 0 : price);
   if (cents == null) fail("Evento sem preço válido.");
-  return { cents, title: config?.name || registration.title || type };
+  return {
+    cents,
+    title: config?.name || registration.title || type,
+    eventType: config?.eventType || type,
+    adminEventId: adminEventId || type,
+    eventName: config?.name || registration.title || type,
+    urlSlug: config?.urlSlug || "",
+  };
 }
 
 async function discountedPrice(db, originalCents, code, kind) {
@@ -333,7 +361,9 @@ async function buildPurchase(uid, body, method) {
   const reads = new Map();
   const prices = kind === "product" ? [product] : await Promise.all(sources.map(s => eventPrice(db, s.data(), body.forcePay === true, reads)));
   const originalCents = prices.reduce((sum, p) => sum + p.cents, 0);
-  const discount = await discountedPrice(db, originalCents, body.couponCode || body.coupon_info?.code || sources[0].data().couponCode, kind);
+  const discount = method === "association_credits"
+    ? { amountCents: originalCents, discountCents: 0, coupon: null }
+    : await discountedPrice(db, originalCents, body.couponCode || body.coupon_info?.code || sources[0].data().couponCode, kind);
   if (method === "mercadopago" && discount.amountCents <= 0) fail("Para uma reserva gratuita, use a confirmação sem cobrança.");
   if (body.unit_price != null && toCents(body.unit_price) !== discount.amountCents) {
     fail("O preço mudou. Reabra o produto ou evento antes de pagar.");
@@ -346,6 +376,31 @@ async function buildPurchase(uid, body, method) {
     ? await findAffiliateRef(db, affiliateCodes[0])
     : null;
   const firstSource = sources[0].data();
+  const associationProgram = method === "association_credits"
+    ? associationProgramForEvent(
+      prices[0]?.eventType || firstSource.eventType || firstSource.event_type,
+      prices[0]?.adminEventId || firstSource.adminEventId,
+      prices[0]?.eventName || firstSource.title,
+      prices[0]?.urlSlug,
+    )
+    : null;
+  if (method === "association_credits") {
+    if (kind !== "event" || !associationProgram) {
+      fail("Vagas de associado só podem ser usadas no Treino Freitas ou no Modo Liga.");
+    }
+    if (sources.some((source, index) => {
+      const data = source.data();
+      const price = prices[index] || {};
+      return associationProgramForEvent(
+        price.eventType || data.eventType || data.event_type,
+        price.adminEventId || data.adminEventId,
+        price.eventName || data.title,
+        price.urlSlug,
+      ) !== associationProgram;
+    })) {
+      fail("Uma compra só pode usar vagas de um programa de associado por vez.");
+    }
+  }
   const modoLigaSpecClaims = kind === "event" && sources.some(source =>
     Boolean(source.data()?.modoLigaSpecLetter || source.data()?.modoLigaSpecAvatar),
   )
@@ -365,6 +420,7 @@ async function buildPurchase(uid, body, method) {
     providerDescription: kind === "event" ? eventProviderDescription(eventTitle, sources) : product.title,
     originalCents, ...discount, status: "pending", currency: "BRL",
     ...(affiliateRef ? { affiliateId: affiliateRef.id } : {}),
+    ...(associationProgram ? { associationProgram } : {}),
     customerEmail: firstSource.email || firstSource.buyerEmail || firstSource.customer || null,
     customerName: firstSource.teamName || firstSource.customerName || null,
     ...(product ? {
@@ -499,6 +555,29 @@ async function payPurchaseWithTokens(uid, body) {
   const result = await db.runTransaction(transaction => settlePurchase(transaction, checkout.externalReference, {
     uid, admin, db, checkoutRef, preparedCheckout: checkout,
     preparedSources: sources, expectedTotal: body.unit_price, affiliateRef,
+  }));
+  if (["paid", "already_paid"].includes(result.status)) {
+    const settledCheckoutSnapshot = await checkoutRef.get();
+    const settledCheckout = settledCheckoutSnapshot.exists ? settledCheckoutSnapshot.data() : checkout;
+    await syncPaidPurchaseLogosSafely(db, settledCheckout);
+    const modoLigaSpec = await syncPaidModoLigaSpecLogosSafely(db, settledCheckout);
+    return specClaimsForCheckout(settledCheckout).length
+      ? { ...result, modoLigaSpec }
+      : result;
+  }
+  return result;
+}
+
+async function payPurchaseWithAssociationCredits(uid, body) {
+  const prepared = await buildPurchase(uid, body, "association_credits");
+  const { db, checkoutRef, checkout, sources } = prepared;
+  if (checkout.kind !== "event" || !checkout.associationProgram) {
+    fail("As vagas de associado não podem ser usadas neste evento.");
+  }
+  const admin = getAdmin();
+  const result = await db.runTransaction(transaction => settlePurchase(transaction, checkout.externalReference, {
+    uid, admin, db, checkoutRef, preparedCheckout: checkout,
+    preparedSources: sources,
   }));
   if (["paid", "already_paid"].includes(result.status)) {
     const settledCheckoutSnapshot = await checkoutRef.get();
@@ -775,7 +854,9 @@ async function settlePurchase(transaction, reference, {
         };
         return review(paymentCheck.status, paymentMessages[paymentCheck.status] || "Os dados do pagamento não passaram na validação.");
       }
-    } else if (!uid || checkout.method !== "tokens") fail("Forma de pagamento inválida.", 403);
+    } else if (!uid || !["tokens", "association_credits"].includes(checkout.method)) {
+      fail("Forma de pagamento inválida.", 403);
+    }
     const refs = checkout.sourcePaths.map(path => db.doc(path));
     const specClaims = specClaimsForCheckout(checkout);
     const specLockRefs = specClaims.map(claim => getSpecLockRef(db, claim));
@@ -788,13 +869,22 @@ async function settlePurchase(transaction, reference, {
         return [ref.path, ref];
       })).values()];
     const userRef = db.collection("users").doc(checkout.userId);
-    const receiptRef = db.collection("purchase_receipts").doc(payment ? `mp_${payment.id}` : `tokens_${reference}`);
-    const [sources, user, receipt, specLockSnapshots, legacySpecLockSnapshots] = await Promise.all([
+    const receiptId = payment
+      ? `mp_${payment.id}`
+      : checkout.method === "association_credits"
+        ? `association_${reference}`
+        : `tokens_${reference}`;
+    const receiptRef = db.collection("purchase_receipts").doc(receiptId);
+    const associationWalletRef = checkout.method === "association_credits"
+      ? db.collection("association_wallets").doc(checkout.userId)
+      : null;
+    const [sources, user, receipt, specLockSnapshots, legacySpecLockSnapshots, associationWalletSnapshot] = await Promise.all([
       Promise.all(refs.map(ref => transaction.get(ref))),
       transaction.get(userRef),
       transaction.get(receiptRef),
       Promise.all(specLockRefs.map(ref => transaction.get(ref))),
       Promise.all(legacySpecLockRefs.map(ref => transaction.get(ref))),
+      associationWalletRef ? transaction.get(associationWalletRef) : Promise.resolve(null),
     ]);
     const legacyLockByPath = new Map(legacySpecLockRefs.map((ref, index) => [
       ref.path,
@@ -808,11 +898,22 @@ async function settlePurchase(transaction, reference, {
       transaction.get(managerSaleRef),
     ]);
     const balance = Number(user.data()?.tokens || 0);
+    const associationWallet = associationWalletSnapshot?.data() || {};
+    const associationProgram = checkout.associationProgram || null;
+    const associationBalance = Math.max(0, Math.floor(Number(
+      associationWallet.balances?.[associationProgram] || 0,
+    )));
     if (checkout.status === "paid") {
       if (payment && String(checkout.paymentId) !== String(payment.id)) {
         return review("checkout_paid_with_other_payment", "Este checkout já está marcado como pago com outra transação.");
       }
-      return { status: "already_paid", balance };
+      return {
+        status: "already_paid",
+        balance,
+        ...(checkout.method === "association_credits"
+          ? { associationCreditsBalance: associationBalance }
+          : {}),
+      };
     }
     if (receipt.exists) {
       return review("receipt_already_exists", "Já existe um comprovante desta transação, mas o checkout ainda não está conciliado.");
@@ -887,7 +988,10 @@ async function settlePurchase(transaction, reference, {
     // A users document is a profile, not proof of an approved event payment.
     // Token debits still require that document; MP events use the trusted
     // checkout, exact provider payment and reservation ownership instead.
-    if (!user.exists && (!payment || checkout.kind !== "event")) {
+    if (!user.exists && (
+      checkout.kind !== "event"
+      || (!payment && checkout.method !== "association_credits")
+    )) {
       return review("account_missing", "O cadastro da conta responsável pelo checkout não foi encontrado.");
     }
     const invalidSource = sources.find(source => !source.exists
@@ -913,7 +1017,20 @@ async function settlePurchase(transaction, reference, {
       fail("O pedido mudou. Tente novamente.");
     }
     const debit = checkout.amountCents / 100;
-    if (!payment && (!Number.isFinite(balance) || balance < debit)) fail("Saldo de tokens insuficiente.");
+    if (!payment && checkout.method === "tokens" && (!Number.isFinite(balance) || balance < debit)) {
+      fail("Saldo de tokens insuficiente.");
+    }
+    let associationLotsAfterDebit = null;
+    let associationBalanceAfterDebit = associationBalance;
+    if (checkout.method === "association_credits") {
+      if (!associationWalletSnapshot?.exists) fail("Você não tem vagas de associado disponíveis.");
+      if (sources.length > associationBalance) fail("Saldo de vagas de associado insuficiente.");
+      associationLotsAfterDebit = consumeAssociationLots(
+        associationWallet.lots?.[associationProgram] || [],
+        sources.length,
+      );
+      associationBalanceAfterDebit = associationBalance - sources.length;
+    }
     let affiliateCommission = null;
     let managerCommission = null;
     const affiliate = affiliateSnap?.exists ? affiliateSnap.data() : null;
@@ -925,7 +1042,8 @@ async function settlePurchase(transaction, reference, {
       || /camisa|camiseta|manto|shirt/i.test(saleTitle)
     );
     if (
-      affiliate
+      checkout.method !== "association_credits"
+      && affiliate
       && affiliate.role === "Afiliado"
       && affiliate.affiliateStatus !== "inactive"
       && affiliateRef.id !== checkout.userId
@@ -994,7 +1112,15 @@ async function settlePurchase(transaction, reference, {
     const patch = {
       status: "paid", paidAt: timestamp,
       external_reference: reference, verifiedOnServer: true,
-      ...(payment ? { paymentId: String(payment.id) } : { paidWithTokens: true, tokensUsed: debit }),
+      ...(payment
+        ? { paymentId: String(payment.id) }
+        : checkout.method === "association_credits"
+          ? {
+            paidWithAssociationCredits: true,
+            associationProgram,
+            associationCreditsUsed: 1,
+          }
+          : { paidWithTokens: true, tokensUsed: debit }),
     };
     specClaims.forEach((claim, index) => {
       const lockRef = specLockRefs[index];
@@ -1028,7 +1154,14 @@ async function settlePurchase(transaction, reference, {
       } : {}),
       ...(checkout.kind === "event" && checkout.originalCents === 0 && source.data().isFreeEvent === true
         ? { status: source.data().freeParticipationStatus === "lisagem_gratis" ? "lisagem_gratis" : "confirmed" } : {}),
-      ...(!payment ? { tokensUsed: cents / 100 } : {}),
+       ...(!payment && checkout.method === "tokens" ? { tokensUsed: cents / 100 } : {}),
+       ...(checkout.method === "association_credits" ? {
+         amount: 0,
+         total: 0,
+         paidWithAssociationCredits: true,
+         associationProgram,
+         associationCreditsUsed: 1,
+       } : {}),
       ...(checkout.kind === "product" ? {
         downloadLink: checkout.downloadLink || "", productCategory: checkout.productCategory || "",
         amount: debit, total: debit,
@@ -1063,11 +1196,51 @@ async function settlePurchase(transaction, reference, {
         customer: first.email || "", customerName: first.teamName || "",
         phone: first.phone || first.teamPhone || first.contact || "",
         eventType: first.eventType || "", eventDate: first.date || "", schedule: first.schedule || "",
-        amount: debit, total: debit, quantity: sources.length, createdAt: timestamp,
+        amount: checkout.method === "association_credits" ? 0 : debit,
+        total: checkout.method === "association_credits" ? 0 : debit,
+        ...(checkout.method === "association_credits" ? {
+          paymentMethod: "association_credits",
+          associationProgram,
+          associationCreditsUsed: sources.length,
+        } : {}),
+        quantity: sources.length, createdAt: timestamp,
       });
     }
-    if (!payment) transaction.update(userRef, { tokens: Number((balance - debit).toFixed(2)), updatedAt: timestamp });
-    transaction.create(receiptRef, { reference, userId: checkout.userId, amountCents: checkout.amountCents, createdAt: timestamp });
+    if (!payment && checkout.method === "tokens") {
+      transaction.update(userRef, { tokens: Number((balance - debit).toFixed(2)), updatedAt: timestamp });
+    }
+    if (checkout.method === "association_credits") {
+      transaction.set(associationWalletRef, {
+        balances: {
+          ...(associationWallet.balances || {}),
+          [associationProgram]: associationBalanceAfterDebit,
+        },
+        lots: {
+          ...(associationWallet.lots || {}),
+          [associationProgram]: associationLotsAfterDebit,
+        },
+        updatedAt: timestamp,
+      }, { merge: true });
+      transaction.create(db.collection("association_credit_usages").doc(reference), {
+        externalReference: reference,
+        userId: checkout.userId,
+        program: associationProgram,
+        creditsUsed: sources.length,
+        registrationIds: sources.map(source => source.id),
+        createdAt: timestamp,
+      });
+    }
+    transaction.create(receiptRef, {
+      reference,
+      userId: checkout.userId,
+      amountCents: checkout.amountCents,
+      ...(checkout.method === "association_credits" ? {
+        kind: "association_credit_use",
+        associationProgram,
+        creditsUsed: sources.length,
+      } : {}),
+      createdAt: timestamp,
+    });
     if (affiliateCommission) {
       transaction.create(affiliateSaleRef, {
         affiliateId: affiliateCommission.affiliateId,
@@ -1109,7 +1282,15 @@ async function settlePurchase(transaction, reference, {
     const paidCheckout = { status: "paid", paidAt: timestamp, ...(payment ? { paymentId: String(payment.id) } : {}) };
     if (snapshot.exists) transaction.update(checkoutRef, paidCheckout);
     else transaction.create(checkoutRef, { ...checkout, ...paidCheckout, createdAt: timestamp });
-    return { status: "paid", balance: payment ? balance : Number((balance - debit).toFixed(2)) };
+    return {
+      status: "paid",
+      balance: payment || checkout.method === "association_credits"
+        ? balance
+        : Number((balance - debit).toFixed(2)),
+      ...(checkout.method === "association_credits"
+        ? { associationCreditsBalance: associationBalanceAfterDebit }
+        : {}),
+    };
 }
 
 module.exports = {
@@ -1117,6 +1298,7 @@ module.exports = {
   syncPendingModoLigaSpecHoldExpiry,
   completePurchase,
   payPurchaseWithTokens,
+  payPurchaseWithAssociationCredits,
   syncPaidPurchaseLogosSafely,
   syncPaidModoLigaSpecLogosSafely,
   safeBackUrl,

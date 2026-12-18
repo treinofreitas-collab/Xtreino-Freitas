@@ -45,6 +45,362 @@
 .event-sub-tab:active { transform: scale(.95); }
 .event-sub-tab.active { background: #07b7b4; color: #fff; }
 
+.association-plans-dialog {
+    max-height: min(92dvh, 760px);
+    overflow-y: auto;
+}
+.association-plans-header {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 22px 56px 22px 22px;
+    color: #fff;
+    background: linear-gradient(130deg, #075e59 0%, #07958a 58%, #0bb7a7 100%);
+}
+.association-plans-icon {
+    display: grid;
+    width: 46px;
+    height: 46px;
+    flex: 0 0 46px;
+    place-items: center;
+    border: 1px solid rgba(255,255,255,.25);
+    border-radius: 14px;
+    color: #f9e34b;
+    background: rgba(255,255,255,.13);
+    font-size: 20px;
+}
+.association-plans-header h3 {
+    margin: 0;
+    font-size: clamp(1rem, 3.8vw, 1.35rem);
+    font-weight: 800;
+    line-height: 1.25;
+}
+.association-plans-header p {
+    margin: 5px 0 0;
+    color: rgba(255,255,255,.85);
+    font-size: .84rem;
+}
+.association-plans-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: grid;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border: 1px solid rgba(255,255,255,.32);
+    border-radius: 10px;
+    color: #fff;
+    background: rgba(255,255,255,.12);
+}
+.association-plans-body { padding: 20px; }
+.association-plans-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.association-plan-card {
+    padding: 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 15px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgba(15,23,42,.05);
+}
+.association-plan-card-featured {
+    border-color: #e6c928;
+    background: linear-gradient(145deg, #fffdf1, #fff9d7);
+    box-shadow: 0 5px 18px rgba(184,148,0,.12);
+}
+.association-plan-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.association-plan-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+.association-plan-card-top h4 {
+    margin: 0;
+    color: #173b45;
+    font-size: 1rem;
+    font-weight: 800;
+}
+.association-plan-badges span {
+    padding: 4px 7px;
+    border-radius: 999px;
+    font-size: .58rem;
+    font-weight: 800;
+    letter-spacing: .04em;
+}
+.association-plan-discount {
+    color: #075e59;
+    background: #d8f5eb;
+}
+.association-plan-featured-badge {
+    color: #725b00;
+    background: #f8e883;
+}
+.association-plan-spots {
+    margin: 14px 0 4px;
+    color: #334155;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+.association-plan-spots span {
+    color: #64748b;
+    font-size: .78rem;
+    font-weight: 500;
+}
+.association-plan-price {
+    margin: 0;
+    color: #087f73;
+    font-size: 1.25rem;
+    font-weight: 900;
+}
+.association-plan-price span {
+    margin-left: 4px;
+    color: #64748b;
+    font-size: .75rem;
+    font-weight: 600;
+}
+.association-plan-savings {
+    margin: 3px 0 0;
+    color: #087f73;
+    font-size: .75rem;
+    font-weight: 700;
+}
+.association-plan-benefits {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin-top: 14px;
+    padding: 9px 10px;
+    border: 1px solid #b8e6dc;
+    border-radius: 10px;
+    color: #075e59;
+    background: #effcf8;
+    font-size: .77rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background .15s, transform .15s;
+}
+.association-plan-benefits:hover { background: #dcf7ee; transform: translateY(-1px); }
+.association-plan-buy {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    color: #fff;
+    background: linear-gradient(110deg, #0c887c, #0ba99a);
+    font-size: .8rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: filter .15s, transform .15s;
+}
+.association-plan-buy:hover { filter: brightness(.94); transform: translateY(-1px); }
+.association-plan-buy:disabled { opacity: .65; cursor: wait; transform: none; }
+.association-plans-wallet {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border: 1px solid #b8e6dc;
+    border-radius: 10px;
+    color: #075e59;
+    background: #effcf8;
+    font-size: .82rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+.association-plans-note {
+    margin: 16px 0 0;
+    padding: 11px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    color: #64748b;
+    background: #f8fafc;
+    font-size: .75rem;
+    line-height: 1.5;
+}
+.association-plans-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 20px 20px;
+}
+.association-plans-dismiss {
+    min-width: 110px;
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 10px;
+    color: #fff;
+    background: #087f73;
+    font-weight: 700;
+}
+.association-benefits-dialog {
+    display: flex;
+    max-height: min(90dvh, 720px);
+    flex-direction: column;
+    border: 1px solid rgba(255,255,255,.4);
+}
+.association-benefits-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 18px 20px;
+    color: #fff;
+    background:
+        radial-gradient(circle at 90% 10%, rgba(255,255,255,.16), transparent 26%),
+        linear-gradient(130deg, #063f3d, #087f73 60%, #0ba99a);
+}
+.association-benefits-header-icon {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    place-items: center;
+    border: 1px solid rgba(255,255,255,.24);
+    border-radius: 15px;
+    color: #f9e34b;
+    background: rgba(255,255,255,.12);
+    font-size: 20px;
+}
+.association-benefits-heading { min-width: 0; }
+.association-benefits-heading > span {
+    display: block;
+    margin-bottom: 3px;
+    color: #a8ede2;
+    font-family: "Space Mono", monospace;
+    font-size: .62rem;
+    font-weight: 700;
+    letter-spacing: .14em;
+}
+.association-benefits-heading h3 {
+    margin: 0;
+    color: #fff;
+    font-size: clamp(1.1rem, 4vw, 1.45rem);
+    font-weight: 800;
+    line-height: 1.2;
+}
+.association-benefits-heading p {
+    margin: 4px 0 0;
+    color: rgba(255,255,255,.82);
+    font-size: .83rem;
+}
+.association-benefits-header button {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    margin-left: auto;
+    flex: 0 0 36px;
+    place-items: center;
+    border: 1px solid rgba(255,255,255,.35);
+    border-radius: 10px;
+    color: #fff;
+    background: rgba(255,255,255,.12);
+}
+.association-benefits-content {
+    min-height: 0;
+    overflow-y: auto;
+    padding: clamp(16px, 4vw, 24px);
+}
+.association-benefits-content > p:first-child {
+    margin: 0 0 16px;
+    color: #334155;
+    font-size: .98rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+.association-benefits-content ul {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.association-benefits-content li {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 12px 14px;
+    border: 1px solid #dcefe9;
+    border-radius: 13px;
+    color: #334155;
+    background: linear-gradient(110deg, #f5fcf9, #fff);
+    box-shadow: 0 2px 8px rgba(7,94,89,.04);
+    font-size: .91rem;
+    line-height: 1.45;
+}
+.association-benefits-content li i {
+    margin-top: 2px;
+    color: #0b9688;
+    font-size: 1.05rem;
+}
+.association-benefits-plan-summary {
+    margin: 18px 0 0;
+    padding: 12px 14px;
+    border: 1px solid #e6c928;
+    border-radius: 12px;
+    color: #173b45;
+    background: linear-gradient(110deg, #fffbea, #fff5bf);
+    font-size: .92rem;
+    font-weight: 800;
+    text-align: center;
+}
+.association-benefits-purchase {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 13px 15px;
+    border: 0;
+    border-radius: 12px;
+    color: #fff;
+    background: linear-gradient(110deg, #0c887c, #0ba99a);
+    box-shadow: 0 5px 14px rgba(7,127,115,.2);
+    font-size: .92rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: filter .15s, transform .15s;
+}
+.association-benefits-purchase:hover { filter: brightness(.94); transform: translateY(-1px); }
+.association-benefits-purchase:disabled { opacity: .65; cursor: wait; transform: none; }
+@media (max-width: 480px) {
+    .association-benefits-header { gap: 11px; padding: 15px 14px; }
+    .association-benefits-header-icon { width: 42px; height: 42px; flex-basis: 42px; border-radius: 13px; }
+    .association-benefits-content { padding: 15px; }
+    .association-benefits-content ul { gap: 8px; }
+    .association-benefits-content li { padding: 10px 11px; font-size: .86rem; }
+    .association-benefits-plan-summary { margin-top: 14px; }
+}
+@media (max-width: 480px) {
+    .association-plans-header { padding: 18px 48px 18px 16px; gap: 11px; }
+    .association-plans-icon { width: 40px; height: 40px; flex-basis: 40px; border-radius: 12px; }
+    .association-plans-body { padding: 14px; }
+    .association-plans-grid { gap: 9px; }
+    .association-plan-card { padding: 13px 11px; }
+    .association-plan-card-top h4 { font-size: .9rem; }
+    .association-plan-badges span { padding: 3px 5px; font-size: .48rem; }
+    .association-plan-spots { font-size: .95rem; }
+    .association-plan-price { font-size: 1.1rem; }
+    .association-plan-savings { font-size: .68rem; }
+}
+@media (max-width: 340px) {
+    .association-plans-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Sub-tabs scroll horizontal no mobile */
 #eventSubTabs {
     flex-wrap: nowrap !important;

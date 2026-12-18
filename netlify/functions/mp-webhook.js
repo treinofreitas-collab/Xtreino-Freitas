@@ -2,6 +2,7 @@ const { creditApprovedTokenOrder, fetchPaymentById } = require("../shared/credit
 const { completePurchase } = require("../shared/purchase");
 const { getAdmin } = require("../shared/firebase-admin");
 const { settleSellerPayment } = require("../shared/seller-central");
+const { settleAssociationPayment } = require("../shared/association-purchases");
 const {
   getHeader,
   jsonResponse,
@@ -102,6 +103,14 @@ exports.handler = async (event) => {
           }, { merge: true });
         }
         await batch.commit();
+      }
+      return jsonResponse(200, { received: true });
+    }
+
+    const associationResult = await settleAssociationPayment(payment);
+    if (associationResult.status !== "not_association") {
+      if (associationResult.status === "needs_review") {
+        console.error("Association payment requires review", associationResult.reason || "validation_failed");
       }
       return jsonResponse(200, { received: true });
     }

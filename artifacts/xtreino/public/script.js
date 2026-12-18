@@ -2181,6 +2181,13 @@ function payScheduleWithTokens() {
     submitSchedule({ preventDefault: () => { } }, true);
 }
 
+function payScheduleWithAssociationCredits() {
+    if (window._scheduleSubmitting) return;
+    const button = document.getElementById('schedPayAssociationCredits');
+    if (button && (button.disabled || button.classList.contains('hidden'))) return;
+    submitSchedule({ preventDefault: () => { } }, false, true);
+}
+
 // Função para aplicar cupom
 async function applyCoupon() {
     const couponCode = document.getElementById('couponCodeInput')?.value?.trim().toUpperCase();
@@ -7233,6 +7240,7 @@ async function updateReservationsSummary() {
         scheduleOriginalTotal = 0;
         appliedScheduleCoupon = null;
         updateScheduleCouponUI();
+        void refreshScheduleAssociationCredits();
         return;
     }
 
@@ -7314,6 +7322,58 @@ async function updateReservationsSummary() {
     if (appliedScheduleCoupon) {
         updateSchedulePriceWithCoupon();
     }
+    void refreshScheduleAssociationCredits();
+}
+
+let associationCreditButtonGeneration = 0;
+async function refreshScheduleAssociationCredits() {
+    const button = document.getElementById('schedPayAssociationCredits');
+    if (!button) return;
+    const generation = ++associationCreditButtonGeneration;
+    const modal = document.getElementById('scheduleModal');
+    const eventType = modal?.dataset?.eventType || '';
+    const adminEventId = modal?.dataset?.adminEventId || '';
+    const eventLabel = scheduleConfig[adminEventId]?.label || '';
+    const program = getAssociationPlanType(eventType, adminEventId, eventLabel);
+    const reservationCount = Math.max(0, selectedTimes.length * (teams?.length || 0));
+    const hasFreeSlot = selectedTimes.some(item => {
+        const freeMap = (window._freeHoursMap || {})[item.date] || {};
+        const match = String(item.schedule || '').match(/(\d{1,2})h/);
+        const hour = match ? String(Number(match[1])).padStart(2, '0') : null;
+        return hour != null && freeMap[hour] != null;
+    });
+    if (
+        !program
+        || !reservationCount
+        || !window.firebaseAuth?.currentUser
+        || appliedScheduleCoupon
+        || hasFreeSlot
+    ) {
+        button.classList.add('hidden');
+        button.classList.remove('flex');
+        return;
+    }
+    let wallet = null;
+    try {
+        wallet = await getAssociationWallet();
+    } catch (error) {
+        if (generation === associationCreditButtonGeneration) {
+            button.classList.add('hidden');
+            button.classList.remove('flex');
+        }
+        console.warn('[Associação] Não foi possível verificar o saldo para esta reserva:', error?.code || error?.name || 'unknown');
+        return;
+    }
+    if (generation !== associationCreditButtonGeneration) return;
+    const balance = Math.max(0, Math.floor(Number(wallet?.balances?.[program] || 0)));
+    if (balance < reservationCount) {
+        button.classList.add('hidden');
+        button.classList.remove('flex');
+        return;
+    }
+    button.innerHTML = `<i class="fas fa-crown" aria-hidden="true"></i> Usar ${reservationCount} vaga${reservationCount === 1 ? '' : 's'} do plano (${balance} disponíveis)`;
+    button.classList.remove('hidden');
+    button.classList.add('flex');
 }
 
 function isTimeSelected(date, schedule) {
@@ -8496,7 +8556,7 @@ function handleSchedulePixSelectionChange() {
     return true;
 }
 
-async function submitSchedule(e, useTokens = false) {
+async function submitSchedule(e, useTokens = false, useAssociationCredits = false) {
     e.preventDefault();
     if (window._scheduleSubmitting) return;
     if (window._schedulePixPending || window._schedulePixPaid) {
@@ -8516,9 +8576,11 @@ async function submitSchedule(e, useTokens = false) {
     window._scheduleSubmitting = true;
     const submitBtn = document.getElementById('schedSubmit');
     const tokenBtn = document.getElementById('schedPayTokens');
+    const associationCreditsBtn = document.getElementById('schedPayAssociationCredits');
     const oldText = submitBtn ? submitBtn.textContent : '';
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Processando...'; }
     if (tokenBtn) tokenBtn.disabled = true;
+    if (associationCreditsBtn) associationCreditsBtn.disabled = true;
 
     try {
         const modal = document.getElementById('scheduleModal');
@@ -8787,6 +8849,10 @@ async function submitSchedule(e, useTokens = false) {
             return _hh !== null && freeMap[_hh] != null;
         });
         if (_anyFreeSlot && !isFreeEvent) {
+            if (useAssociationCredits) {
+                showToast('warning', 'As vagas de associado não podem ser combinadas com horários liberados gratuitamente.', 'Escolha outro pagamento');
+                return;
+            }
             const choice = window._freeSlotChoice;
             window._freeSlotChoice = null;
             if (choice === 'gratis') {
@@ -8841,6 +8907,19 @@ async function submitSchedule(e, useTokens = false) {
         }
 
         const totalReservations = teamsData.length * selectedTimes.length; // selectedTimes já inclui a multiplicação por datas
+
+        if (useAssociationCredits) {
+            await useAssociationCreditsForEvent(
+                rawEventType,
+                totalReservations,
+                teamsData,
+                selectedTimes,
+                datesToUse,
+                availabilitySelection,
+            );
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldText; }
+            return;
+        }
 
         // Se for pagamento com tokens
         // if (useTokens || (cfg && cfg.payWithToken)) {
@@ -9193,6 +9272,10 @@ async function submitSchedule(e, useTokens = false) {
         window._scheduleSubmitting = false;
         const _tb = document.getElementById('schedPayTokens');
         if (_tb) _tb.disabled = Boolean(window._schedulePixPending || window._schedulePixPaid);
+        const associationButton = document.getElementById('schedPayAssociationCredits');
+        if (associationButton) {
+            associationButton.disabled = Boolean(window._schedulePixPending || window._schedulePixPaid);
+        }
     }
 }
 
@@ -10152,6 +10235,96 @@ async function useTokensForEvent(eventType, totalReservations, finalPrice, teams
         showModoLigaSpecStatusToast(tokenPaymentResult?.modoLigaSpec);
     } catch (error) {
         showErrorToast(error.message || 'Não foi possível concluir. Confira Meus Pedidos antes de tentar novamente.', 'ERRO');
+    }
+}
+
+async function useAssociationCreditsForEvent(eventType, totalReservations, teamsData, selectedTimes, datesToUse, availabilitySelection = null) {
+    if (appliedScheduleCoupon) {
+        showToast('warning', 'Remova o cupom antes de pagar com vagas de associado.', 'Cupom aplicado');
+        return;
+    }
+    const modal = document.getElementById('scheduleModal');
+    const adminEventId = modal?.dataset?.adminEventId || '';
+    const eventLabel = scheduleConfig[adminEventId]?.label || '';
+    const program = getAssociationPlanType(eventType, adminEventId, eventLabel);
+    if (!program) {
+        showToast('error', 'Este plano não pode ser usado neste evento.', 'Vagas indisponíveis');
+        return;
+    }
+    const wallet = await getAssociationWallet(true);
+    const available = Math.max(0, Math.floor(Number(wallet?.balances?.[program] || 0)));
+    if (!Number.isInteger(totalReservations) || totalReservations < 1 || available < totalReservations) {
+        showToast('error', `Você precisa de ${totalReservations} vaga${totalReservations === 1 ? '' : 's'} e tem ${available} disponível${available === 1 ? '' : 'is'}.`, 'Saldo insuficiente');
+        return;
+    }
+
+    const timesByDate = {};
+    selectedTimes.forEach(item => {
+        if (!timesByDate[item.date]) timesByDate[item.date] = [];
+        timesByDate[item.date].push(item.schedule);
+    });
+    let allocationByDate = availabilitySelection?.allocationByDate || null;
+    const availabilityVerified = availabilitySelection?.eventType === eventType
+        && availabilitySelection.numberOfTeams === teamsData.length
+        && datesToUse.filter(date => (timesByDate[date] || []).length).every(date => allocationByDate?.[date])
+        && datesToUse.every(date => (timesByDate[date] || []).every(schedule =>
+            availabilitySelection.timesByDate?.[date]?.includes(schedule)));
+    if (!availabilityVerified) {
+        const checks = await Promise.all(datesToUse.filter(date => (timesByDate[date] || []).length)
+            .map(async date => ({
+                ...(await checkMultipleSlotAvailability(date, timesByDate[date], eventType, teamsData.length, teamsData)),
+                date,
+            })));
+        for (const check of checks) {
+            if (!check.available) {
+                showErrorToast(check.message || 'Não foi possível confirmar as vagas agora.', 'EVENT_001');
+                return;
+            }
+        }
+        allocationByDate = Object.fromEntries(checks.map(check => [check.date, check.allocation]));
+    }
+
+    const externalRef = `association_credits_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    try {
+        const { assignedSlots } = await createRegistrationsForEvent(
+            eventType,
+            datesToUse,
+            teamsData,
+            timesByDate,
+            externalRef,
+            'pending',
+            null,
+            allocationByDate,
+        );
+        const response = await authenticatedPaymentFetch('/.netlify/functions/pay-with-association-credits', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ external_reference: externalRef }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !['paid', 'already_paid'].includes(result.status)) {
+            throw new Error(result.error || 'Não foi possível concluir a reserva com suas vagas de associado.');
+        }
+
+        window._associationWalletCache = null;
+        Object.keys(scheduleCache).forEach(key => delete scheduleCache[key]);
+        closeScheduleModal();
+        const cfg = getActiveScheduleConfig(eventType) || {};
+        if (typeof showSlotConfirmationModal === 'function' && assignedSlots.length) {
+            showSlotConfirmationModal(
+                assignedSlots,
+                cfg.label || (program === 'modo-liga' ? 'Modo Liga' : 'Treino Freitas'),
+                program === 'modo-liga',
+                eventType,
+                null,
+                externalRef,
+            );
+        } else {
+            showToast('success', 'Reserva confirmada com vagas do seu plano de associado.', 'Vagas utilizadas');
+        }
+        showModoLigaSpecStatusToast(result.modoLigaSpec);
+    } catch (error) {
+        showToast('error', error?.message || 'Não foi possível concluir com as vagas de associado.', 'Reserva não concluída', 9000);
     }
 }
 
@@ -11199,6 +11372,12 @@ async function loadDynamicEvents() {
             const ev = d.data();
             const isSeason7 = isCampSeason7Name(ev.name);
             const displayName = isSeason7 ? campSeason7ModalLabel(ev.name) : (ev.name || 'Evento');
+            const associationPlanType = getAssociationPlanType(ev.eventType, d.id, ev.name);
+            const associationPlansButton = associationPlanType
+                ? `<button type="button" onclick="openAssociationPlansModal('${associationPlanType}')" class="w-full flex items-center justify-center gap-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 py-2 rounded-lg font-semibold text-sm transition-colors">
+                    <i class="fas fa-crown" aria-hidden="true"></i>Ver planos de associado
+                </button>`
+                : '';
             const _isFreeEv = !ev.preco || ev.entrada === 'GRÁTIS' || Number(ev.preco) === 0;
             // Apenas eventos GRATUITOS do tipo xtreino-tokens usam o modal de time gratuito
             const _isEquipeEvent = ev.eventType === 'xtreino-tokens' && _isFreeEv;
@@ -11245,6 +11424,7 @@ async function loadDynamicEvents() {
                             <i class="fas fa-info-circle mr-1"></i>Ver Detalhes
                         </a>
                     </div>
+                    ${associationPlansButton}
                 </div>`
                 : `<div class="flex flex-col gap-2">
                 <button onclick="${btnOnclick}" class="w-full btn-primary py-2 rounded-lg font-semibold">${btnLabel}</button>
@@ -11256,6 +11436,7 @@ async function loadDynamicEvents() {
                         <i class="fas fa-scroll mr-1"></i>Ver Regras
                     </button>` : ''}
                 </div>
+                ${associationPlansButton}
             </div>`;
 
             const quedasStr = ev.quedas ? `${ev.quedas}x` : null;
@@ -11299,6 +11480,353 @@ async function loadDynamicEvents() {
         if (fallback) { fallback.classList.remove('hidden'); fallback.classList.add('grid'); }
     }
 }
+
+const ASSOCIATION_PLAN_CATALOG = Object.freeze({
+    'treino-freitas': {
+        title: 'Treino Freitas',
+        plans: [
+            { id: 'bronze', name: 'Bronze', spots: 10, price: 8.90 },
+            { id: 'prata', name: 'Prata', spots: 25, price: 21.90 },
+            { id: 'gold', name: 'Gold', spots: 50, price: 42.90 },
+            { id: 'premium', name: 'Premium', spots: 80, price: 67.90 },
+        ],
+    },
+    'modo-liga': {
+        title: 'Modo Liga',
+        plans: [
+            { id: 'bronze', name: 'Bronze', spots: 5, price: 13.50 },
+            { id: 'prata', name: 'Prata', spots: 10, price: 26.90 },
+            { id: 'gold', name: 'Gold', spots: 20, price: 50.90 },
+            { id: 'premium', name: 'Premium', spots: 30, price: 76.50 },
+        ],
+    },
+});
+
+const ASSOCIATION_BENEFITS_COPY = Object.freeze({
+    'treino-freitas': {
+        title: 'Benefícios do Treino Freitas',
+        subtitle: 'Treine, destaque-se e aproveite benefícios exclusivos.',
+        description: 'Ao se associar ao Treino Freitas, você pode:',
+        items: [
+            'Fique Top 1 e ganhe vaga em campeonato',
+            'Receba prioridade em horários',
+            'Montamos seu cronograma',
+            'Ganhe um banner de associado',
+        ],
+    },
+    'modo-liga': {
+        title: 'Benefícios do Modo Liga',
+        subtitle: 'Vantagens para você e sua equipe.',
+        description: 'Ao se associar ao Modo Liga, sua equipe pode aproveitar vantagens especiais:',
+        items: [
+            'Banner personalizado com a foto dos jogadores',
+            'Destaque nas transmissões oficiais da Freitas TV',
+            'Participação no Modo Liga',
+            'Prioridade na escolha de horários e eventos',
+            'Mais visibilidade competitiva para sua equipe',
+        ],
+    },
+});
+
+function associationCurrency(value) {
+    return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function associationPlanSavings(program, plan) {
+    const unitPrice = program === 'modo-liga' ? 3 : 1;
+    const regularPrice = plan.spots * unitPrice;
+    const amount = Math.max(0, regularPrice - plan.price);
+    const percentage = regularPrice > 0
+        ? Math.round((amount / regularPrice) * 1000) / 10
+        : 0;
+    return { amount, percentage };
+}
+
+async function getAssociationWallet(force = false) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user?.uid || !window.firebaseDb) return null;
+    const cached = window._associationWalletCache;
+    if (!force && cached?.uid === user.uid && Date.now() - cached.loadedAt < 10000) {
+        return cached.data;
+    }
+    try {
+        const { doc, getDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const snapshot = await getDoc(doc(window.firebaseDb, 'association_wallets', user.uid));
+        const data = snapshot.exists() ? snapshot.data() : { balances: {}, lots: {} };
+        window._associationWalletCache = { uid: user.uid, loadedAt: Date.now(), data };
+        return data;
+    } catch (error) {
+        console.warn('[Associação] Não foi possível atualizar o saldo:', error?.code || error?.name || 'unknown');
+        return cached?.uid === user.uid ? cached.data : null;
+    }
+}
+
+function getAssociationPlanType(...values) {
+    const identifiers = values.map(value => String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, ''));
+
+    const excluded = identifiers.some(identifier =>
+        /(^|-)diario-solo($|-)/.test(identifier)
+        || /(^|-)intensivo($|-)/.test(identifier)
+        || /(^|-)f(?:w|x)c($|-)/.test(identifier)
+        || /(^|-)fxw($|-)/.test(identifier)
+        || /(^|-)fwx($|-)/.test(identifier)
+        || identifier.includes('freitas-world-champions')
+    );
+    if (excluded) return null;
+
+    const eventTypeAliases = new Map([
+        ['modo-liga', 'modo-liga'],
+        ['modo-liga-freitas', 'modo-liga'],
+        ['treino-modo-liga', 'modo-liga'],
+        ['liga', 'modo-liga'],
+        ['acesso', 'modo-liga'],
+        ['xtreino-tokens', 'treino-freitas'],
+        ['treino-freitas', 'treino-freitas'],
+        ['xtreino-freitas', 'treino-freitas'],
+        ['xtreino', 'treino-freitas'],
+    ]);
+    // Names are considered only to exclude unrelated events; eligibility must
+    // come from an exact event type or ID, never fuzzy text like "Freitas".
+    for (const identifier of identifiers.slice(0, 2)) {
+        const program = eventTypeAliases.get(identifier);
+        if (program) return program;
+    }
+    return null;
+}
+
+function openAssociationPlansModal(planType) {
+    const plan = ASSOCIATION_PLAN_CATALOG[planType];
+    const modal = document.getElementById('associationPlansModal');
+    const title = document.getElementById('associationPlansTitle');
+    const subtitle = document.getElementById('associationPlansSubtitle');
+    const content = document.getElementById('associationPlansContent');
+    if (!plan || !modal || !content) return;
+
+    if (title) title.textContent = `Planos de associado — ${plan.title}`;
+    if (subtitle) subtitle.textContent = `Pacotes de vagas para ${plan.title}, com pagamento único.`;
+    content.innerHTML = plan.plans.map((item, index) => {
+        const savings = associationPlanSavings(planType, item);
+        const discount = savings.percentage.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+        return `
+            <article class="association-plan-card${index === plan.plans.length - 1 ? ' association-plan-card-featured' : ''}">
+            <div class="association-plan-card-top">
+                <h4>${item.name}</h4>
+                <div class="association-plan-badges">
+                    <span class="association-plan-discount">${discount}% OFF</span>
+                    ${index === plan.plans.length - 1 ? '<span class="association-plan-featured-badge">MAIS VANTAGENS</span>' : ''}
+                </div>
+            </div>
+            <p class="association-plan-spots">${item.spots} vagas <span>para usar no evento</span></p>
+            <p class="association-plan-price">${associationCurrency(item.price)}<span>compra única</span></p>
+            <p class="association-plan-savings">Economize ${associationCurrency(savings.amount)}</p>
+            ${ASSOCIATION_BENEFITS_COPY[planType] ? `
+                <button type="button" class="association-plan-benefits" onclick="openAssociationBenefitsModal('${planType}', '${item.id}', this)">
+                    <i class="fas fa-star" aria-hidden="true"></i> Ver benefícios
+                </button>
+            ` : `
+                <button type="button" class="association-plan-buy" onclick="purchaseAssociationPlan('${planType}', '${item.id}', this)">
+                    <i class="fas fa-qrcode" aria-hidden="true"></i> Comprar com Pix
+                </button>
+            `}
+            </article>
+        `;
+    }).join('');
+    void refreshAssociationPlansWallet(planType);
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    modal.querySelector('[data-association-plans-close]')?.focus();
+}
+
+async function refreshAssociationPlansWallet(planType) {
+    const walletInfo = document.getElementById('associationPlansWallet');
+    if (!walletInfo) return;
+    const user = window.firebaseAuth?.currentUser;
+    if (!user?.uid) {
+        walletInfo.classList.add('hidden');
+        return;
+    }
+    walletInfo.textContent = 'Consultando suas vagas de associado…';
+    walletInfo.classList.remove('hidden');
+    const wallet = await getAssociationWallet(true);
+    if (!wallet) {
+        walletInfo.textContent = '';
+        walletInfo.classList.add('hidden');
+        return;
+    }
+    const balance = Math.max(0, Number(wallet.balances?.[planType] || 0));
+    const programName = planType === 'modo-liga' ? 'Modo Liga' : 'Treino Freitas';
+    walletInfo.textContent = `${programName}: ${balance} ${balance === 1 ? 'vaga disponível' : 'vagas disponíveis'}.`;
+}
+
+function associationRequestIdKey(userId, program, planId) {
+    return `association_pix_${userId}_${program}_${planId}`;
+}
+
+async function purchaseAssociationPlan(program, planId, button) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user?.uid) {
+        closeAssociationBenefitsModal();
+        closeAssociationPlansModal();
+        if (typeof openLoginModal === 'function') openLoginModal();
+        showToast('info', 'Entre na sua conta para comprar um plano de associado.', 'Faça login');
+        return;
+    }
+    if (!ASSOCIATION_PLAN_CATALOG[program]?.plans.some(plan => plan.id === planId)) return;
+    const originalButton = button?.innerHTML;
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Gerando Pix…';
+    }
+    try {
+        const storageKey = associationRequestIdKey(user.uid, program, planId);
+        let requestId = localStorage.getItem(storageKey);
+        if (!requestId) {
+            requestId = window.crypto?.randomUUID?.()
+                || `${Date.now()}_${Math.random().toString(36).slice(2, 14)}`;
+            localStorage.setItem(storageKey, requestId);
+        }
+        const response = await authenticatedPaymentFetch('/.netlify/functions/create-association-pix', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ program, planId, requestId }),
+        });
+        if (response.status === 404) {
+            throw new Error('A função de Pix não está disponível neste ambiente. A prévia do Replit não executa funções Netlify; use o site publicado pelo Netlify para gerar o Pix.');
+        }
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 409 && /expirou|encerrado/i.test(data.error || '')) {
+                localStorage.removeItem(storageKey);
+            }
+            throw new Error(data.error || 'Não foi possível gerar o Pix do plano.');
+        }
+        const plan = ASSOCIATION_PLAN_CATALOG[program];
+        const selectedPlan = plan.plans.find(item => item.id === planId);
+        closeAssociationBenefitsModal();
+        closeAssociationPlansModal();
+        if (data.payment_status !== 'approved' && (!data.qr_code || !data.qr_code_base64)) {
+            throw new Error('O Mercado Pago não retornou o QR Code. Retome o Pix antes de iniciar outra compra.');
+        }
+        if (data.payment_status === 'approved') localStorage.removeItem(storageKey);
+        window.openPixModal(
+            data,
+            [],
+            data.external_reference,
+            [],
+            {
+                label: `Associação ${plan.title} — ${selectedPlan.name}`,
+                eventType: program === 'modo-liga' ? 'modo-liga' : 'xtreino-tokens',
+                associationPurchase: true,
+                associationProgram: program,
+                associationCredits: selectedPlan.spots,
+                associationRequestStorageKey: storageKey,
+            },
+            Number(data.amount ?? selectedPlan.price),
+        );
+    } catch (error) {
+        showToast('error', error?.message || 'Não foi possível iniciar a compra. Tente novamente.', 'Pix da associação', 8000);
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.innerHTML = originalButton || '<i class="fas fa-qrcode" aria-hidden="true"></i> Comprar com Pix';
+        }
+    }
+}
+
+function closeAssociationPlansModal() {
+    const modal = document.getElementById('associationPlansModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+}
+
+let associationBenefitsReturnFocus = null;
+
+function openAssociationBenefitsModal(program, planId, trigger) {
+    const plan = ASSOCIATION_PLAN_CATALOG[program];
+    const selectedPlan = plan?.plans.find(item => item.id === planId);
+    const benefits = ASSOCIATION_BENEFITS_COPY[program];
+    const modal = document.getElementById('associationBenefitsModal');
+    const title = document.getElementById('associationBenefitsTitle');
+    const subtitle = document.getElementById('associationBenefitsSubtitle');
+    const description = document.getElementById('associationBenefitsDescription');
+    const benefitsList = document.getElementById('associationBenefitsList');
+    const summary = document.getElementById('associationBenefitsPlanSummary');
+    const purchaseButton = document.getElementById('associationBenefitsPurchaseButton');
+    if (!benefits || !selectedPlan || !modal || !title || !subtitle || !description || !benefitsList || !summary || !purchaseButton) return;
+
+    title.textContent = benefits.title;
+    subtitle.textContent = benefits.subtitle;
+    description.textContent = benefits.description;
+    benefitsList.innerHTML = benefits.items.map(benefit => `
+        <li><i class="fas fa-check-circle" aria-hidden="true"></i><span>${benefit}</span></li>
+    `).join('');
+    const savings = associationPlanSavings(program, selectedPlan);
+    const discount = savings.percentage.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    summary.textContent = `Plano ${selectedPlan.name} · ${selectedPlan.spots} vagas · ${associationCurrency(selectedPlan.price)} · ${discount}% de desconto · economia de ${associationCurrency(savings.amount)} · compra única`;
+    purchaseButton.disabled = false;
+    purchaseButton.innerHTML = '<i class="fas fa-qrcode" aria-hidden="true"></i> Comprar com Pix';
+    purchaseButton.onclick = () => purchaseAssociationPlan(program, planId, purchaseButton);
+    associationBenefitsReturnFocus = trigger || document.activeElement;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    modal.querySelector('[data-association-benefits-close]')?.focus();
+}
+
+function closeAssociationBenefitsModal() {
+    const modal = document.getElementById('associationBenefitsModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    associationBenefitsReturnFocus?.focus?.();
+    associationBenefitsReturnFocus = null;
+}
+
+document.addEventListener('keydown', event => {
+    const benefitsModal = document.getElementById('associationBenefitsModal');
+    if (event.key === 'Escape' && benefitsModal && !benefitsModal.classList.contains('hidden')) {
+        closeAssociationBenefitsModal();
+        return;
+    }
+    const modal = document.getElementById('associationPlansModal');
+    if (event.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+        closeAssociationPlansModal();
+    }
+});
+
+window.openAssociationPlansModal = openAssociationPlansModal;
+window.closeAssociationPlansModal = closeAssociationPlansModal;
+window.openAssociationBenefitsModal = openAssociationBenefitsModal;
+window.closeAssociationBenefitsModal = closeAssociationBenefitsModal;
+window.purchaseAssociationPlan = purchaseAssociationPlan;
+
+(function openAssociationPlansFromUrl() {
+    const planType = new URLSearchParams(window.location.search).get('associationPlans');
+    if (!ASSOCIATION_PLAN_CATALOG[planType]) return;
+
+    const openPlans = () => {
+        openAssociationPlansModal(planType);
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('associationPlans');
+            window.history.replaceState({}, '', url.toString());
+        } catch (_) {}
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => setTimeout(openPlans, 0), { once: true });
+    } else {
+        setTimeout(openPlans, 0);
+    }
+})();
 
 function openEventRulesModal(eventId) {
     const cfg = scheduleConfig[eventId];
@@ -11524,7 +12052,7 @@ function startSchedulePixFallbackStatusChecks(externalRef, assignedSlotsData, cf
     return startSchedulePixStatusChecks(externalRef, _pixConfirmFn);
 }
 
-function startSchedulePixStatusChecks(externalRef, onPaid) {
+function startSchedulePixStatusChecks(externalRef, onPaid, confirmEndpoint = 'confirm-purchase') {
     clearSchedulePixStatusPolling();
     const generation = _pixStatusPollingGeneration;
     let requestInFlight = false;
@@ -11540,7 +12068,13 @@ function startSchedulePixStatusChecks(externalRef, onPaid) {
     };
 
     const startRegistrationWatcher = async () => {
-        if (firestoreWatchStarted || firestoreWatchStarting || !window.firebaseDb || !externalRef) return;
+        if (
+            confirmEndpoint !== 'confirm-purchase'
+            || firestoreWatchStarted
+            || firestoreWatchStarting
+            || !window.firebaseDb
+            || !externalRef
+        ) return;
         firestoreWatchStarting = true;
         try {
             const { collection, query, where, onSnapshot } = await loadSchedulePixFirestoreApi();
@@ -11586,7 +12120,7 @@ function startSchedulePixStatusChecks(externalRef, onPaid) {
         }
         requestInFlight = true;
         try {
-            const response = await authenticatedPaymentFetch('/.netlify/functions/confirm-purchase', {
+            const response = await authenticatedPaymentFetch(`/.netlify/functions/${confirmEndpoint}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ external_reference: externalRef }),
@@ -11822,7 +12356,29 @@ window.openPixModal = function(pixData, regIds, externalRef, assignedSlotsData, 
         clearSchedulePixStatusPolling();
         clearInterval(_pixCountdownInterval);
         forgetSchedulePixCheckout(externalRef);
-        setSchedulePixCheckoutState('paid');
+        if (!cfg?.associationPurchase) setSchedulePixCheckoutState('paid');
+
+        if (cfg?.associationPurchase) {
+            const pixContentEl = document.getElementById('pixContent');
+            const pixConfirmedEl = document.getElementById('pixConfirmed');
+            if (pixContentEl) pixContentEl.classList.add('hidden');
+            if (pixConfirmedEl) pixConfirmedEl.classList.remove('hidden');
+            const slotInfoEl = document.getElementById('pixSlotInfo');
+            const balance = Number(confirmationResult?.balance);
+            if (slotInfoEl) {
+                const programLabel = cfg.associationProgram === 'modo-liga' ? 'Modo Liga' : 'Treino Freitas';
+                slotInfoEl.textContent = Number.isFinite(balance)
+                    ? `Pagamento confirmado! Suas vagas de ${programLabel} foram adicionadas. Saldo disponível: ${balance}.`
+                    : 'Pagamento confirmado! Suas vagas de associado foram adicionadas à sua conta.';
+            }
+            if (cfg.associationRequestStorageKey) {
+                try { localStorage.removeItem(cfg.associationRequestStorageKey); } catch (_) {}
+            }
+            window._associationWalletCache = null;
+            void refreshAssociationPlansWallet(cfg.associationProgram);
+            showToast('success', 'Pagamento confirmado e vagas adicionadas à sua conta.', 'Associação liberada');
+            return;
+        }
 
         try {
             if (showPaidScheduleConfirmation(assignedSlotsData, cfg, externalRef)) {
@@ -11871,7 +12427,11 @@ window.openPixModal = function(pixData, regIds, externalRef, assignedSlotsData, 
 
     };
 
-    startSchedulePixStatusChecks(externalRef, _pixConfirmFn);
+    startSchedulePixStatusChecks(
+        externalRef,
+        _pixConfirmFn,
+        cfg?.associationPurchase ? 'confirm-association-pix' : 'confirm-purchase',
+    );
 };
 
 window.copyPixCode = function() {
