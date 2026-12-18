@@ -12010,6 +12010,26 @@ let _pixConfirmFn = null;
 let _pixVisibilityHandler = null;
 let _pixFirestoreUnsubscribe = null;
 let _pixStatusPollingGeneration = 0;
+let associationPixModalReturnParent = null;
+
+function restoreAssociationPixModal() {
+    const modal = document.getElementById('pixPaymentModal');
+    if (modal && associationPixModalReturnParent) {
+        associationPixModalReturnParent.appendChild(modal);
+    }
+    associationPixModalReturnParent = null;
+    modal?.classList.remove('association-pix-overlay');
+    document.getElementById('pixCloseAssociationButton')?.classList.add('hidden');
+}
+
+function showAssociationPixModal(modal) {
+    if (modal.closest('#scheduleModal')) {
+        associationPixModalReturnParent = modal.parentElement;
+        document.body.appendChild(modal);
+    }
+    modal.classList.add('association-pix-overlay');
+    document.getElementById('pixCloseAssociationButton')?.classList.remove('hidden');
+}
 
 function loadSchedulePixFirestoreApi() {
     return import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
@@ -12281,6 +12301,7 @@ window.openPixModal = function(pixData, regIds, externalRef, assignedSlotsData, 
     let pixConfirmationHandled = false;
     const modal = document.getElementById('pixPaymentModal');
     if (!modal) throw new Error('A área do QR Pix não está disponível na tela de inscrição.');
+    if (cfg?.associationPurchase) showAssociationPixModal(modal);
 
     modal.classList.remove('hidden');
     modal.classList.add('flex');
@@ -12348,6 +12369,7 @@ window.openPixModal = function(pixData, regIds, externalRef, assignedSlotsData, 
         // que já iniciou, e o webhook deve conseguir confirmá-lo com segurança.
         const modal = document.getElementById('pixPaymentModal');
         if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+        restoreAssociationPixModal();
     };
 
     _pixConfirmFn = async (confirmationResult = null) => {
@@ -12467,6 +12489,10 @@ window.cancelPixPayment = function() {
 window.closePixModal = function() {
     clearSchedulePixStatusPolling();
     clearInterval(_pixCountdownInterval);
+    const modal = document.getElementById('pixPaymentModal');
+    modal?.classList.add('hidden');
+    modal?.classList.remove('flex');
+    restoreAssociationPixModal();
     setSchedulePixCheckoutState('idle');
     closeScheduleModal();
 };

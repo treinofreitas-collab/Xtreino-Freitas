@@ -45,6 +45,22 @@
 .event-sub-tab:active { transform: scale(.95); }
 .event-sub-tab.active { background: #07b7b4; color: #fff; }
 
+#pixPaymentModal.association-pix-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    overflow-y: auto;
+    background: rgba(2, 6, 23, .76);
+}
+#pixPaymentModal.association-pix-overlay > div {
+    width: min(100%, 32rem);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+}
+
 .association-plans-dialog {
     max-height: min(92dvh, 760px);
     overflow-y: auto;

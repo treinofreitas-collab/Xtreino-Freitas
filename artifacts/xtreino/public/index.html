@@ -88,7 +88,7 @@
         })();
     </script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=association-plans-release-1">
+    <link rel="stylesheet" href="styles.css?v=association-pix-overlay-20261218-1">
     <link rel="stylesheet" href="mobile-optimizations.css?v=store-theme-2">
 </head>
 <body class="bg-white text-black enterprise-bg">
@@ -1264,6 +1264,9 @@
                                             <p class="text-green-100 text-xs">Total</p>
                                             <p class="text-white font-black text-lg" id="pixAmount">R$ 0,00</p>
                                           </div>
+                                          <button type="button" id="pixCloseAssociationButton" class="hidden ml-1 h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-white hover:bg-white/20" onclick="cancelPixPayment()" aria-label="Fechar QR Pix">
+                                            <i class="fas fa-times" aria-hidden="true"></i>
+                                          </button>
                                         </div>
                                         <div id="pixLoading" class="flex flex-col items-center justify-center py-10 px-6">
                                           <div class="w-10 h-10 border-4 border-green-200 border-t-green-600 rounded-full animate-spin mb-3"></div>
@@ -1535,7 +1538,7 @@
         }
     </script>
     <script src="js/brasilia-time.js?v=brasilia-schedule-1"></script>
-    <script src="script.js?v=association-plans-release-1"></script>
+    <script src="script.js?v=association-pix-overlay-20261218-1"></script>
     
     <style>
         /* Esconder botões flutuantes no mobile quando modal estiver aberto */
