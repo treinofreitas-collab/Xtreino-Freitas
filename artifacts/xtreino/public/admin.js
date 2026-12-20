@@ -2810,6 +2810,42 @@ window.showWarningToast = function(message, title = 'Atenção') {
     });
   }
 
+  async function loadAssociationSalesCollection(period) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user?.uid) throw new Error('Entre novamente no painel administrativo.');
+    adminReportCache.setScope(user.uid);
+    const rangeKey = `${period.start.toISOString()}:${period.end.toISOString()}`;
+
+    return adminReportCache.read(`sales-range:${rangeKey}:association_orders`, async () => {
+      const token = await user.getIdToken();
+      const response = await fetch('/.netlify/functions/admin-association-sales', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          start: period.start.toISOString(),
+          end: period.end.toISOString(),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Não foi possível carregar as vendas de associados.');
+      const docs = (Array.isArray(result.orders) ? result.orders : []).map(order => ({
+        id: order.id,
+        data: () => ({
+          ...order,
+          createdAt: new Date(Number(order.createdAtMs)),
+          externalReference: order.id,
+          paymentMethod: 'mercado_pago',
+          verifiedOnServer: true,
+          status: 'paid',
+        }),
+      }));
+      return { docs, forEach: callback => docs.forEach(callback) };
+    });
+  }
+
   const lazySalesKpiValues = { today: null, month: null, receivable: null };
 
   function setSalesKpiValue(key, value) {
@@ -2883,14 +2919,14 @@ window.showWarningToast = function(message, title = 'Atenção') {
     return shifted > current ? current : shifted;
   }
 
-  function collectMonthSalesRows(registrationsSnap, ordersSnap, period) {
+  function collectMonthSalesRows(registrationsSnap, ordersSnap, period, associationOrdersSnap = null) {
     const paidStatuses = new Set(['paid', 'approved', 'confirmed']);
     const rows = [];
 
     function addSale(data, amountValue, source, docId) {
-      if (data.paidWithTokens) return;
+      if (data.verifiedOnServer !== true || data.isFreeEvent === true) return;
       const status = String(data.status || '').toLowerCase();
-      if (!paidStatuses.has(status) || data.isFreeEvent === true) return;
+      if (!paidStatuses.has(status)) return;
       const rawDate = data.createdAt ?? data.timestamp;
       let date;
       try {
@@ -2900,20 +2936,24 @@ window.showWarningToast = function(message, title = 'Atenção') {
       }
       if (!(date instanceof Date) || !Number.isFinite(date.getTime()) ||
           date < period.start || date >= period.end) return;
-      const amount = Number(amountValue);
+      const rawMethod = String(data.paymentMethod || data.payment_method || data.paymentType || data.payment_type || '').toLowerCase();
+      const isTokenPayment = data.paidWithTokens === true || rawMethod.includes('token');
+      const amount = isTokenPayment
+        ? Number(data.tokensUsed || data.tokenCost || 0)
+        : Number(amountValue);
       if (!Number.isFinite(amount) || amount <= 0) return;
       const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-      const externalRef = String(data.external_reference || data.externalRef || '').trim();
-      const isEvent = source === 'registrations';
+      const externalRef = String(data.external_reference || data.externalRef || data.externalReference || '').trim();
+      const isEvent = source === 'registrations' || source === 'event-orders';
       const item = isEvent
         ? formatAdminEventPurchaseLabel(data)
         : String(data.itemName || data.item || data.title || data.productName || data.description || 'Produto').trim();
       const categoryName = isEvent
         ? resolveAdminEventName(data)
         : String(data.itemName || data.item || data.title || data.productName || data.description || 'Produto').trim();
-      const paymentMethod = String(
-        data.paymentMethod || data.payment_method || data.paymentType || data.payment_type || 'Pagamento online',
-      ).trim();
+      const paymentMethod = isTokenPayment
+        ? 'tokens'
+        : String(data.paymentMethod || data.payment_method || data.paymentType || data.payment_type || 'mercado_pago').trim();
       rows.push({
         date,
         dateKey,
@@ -2925,7 +2965,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         categoryName: categoryName || (isEvent ? 'Evento' : 'Produto'),
         eventType: String(data.eventType || data.event_type || '').trim(),
         eventDate: data.eventDate || data.date || '',
-        quantity: Math.max(1, Math.floor(Number(data.quantity) || 1)),
+        quantity: source === 'event-orders' ? 0 : Math.max(1, Math.floor(Number(data.quantity) || 1)),
         teamName: String(data.teamName || data.team || data.squadName || '').trim(),
         paymentMethod,
         schedule: String(data.schedule || data.hour || '').trim(),
@@ -2936,17 +2976,60 @@ window.showWarningToast = function(message, title = 'Atenção') {
       const registration = doc.data() || {};
       addSale(registration, registration.price, 'registrations', doc.id);
     });
+    const seenEventReceiptRefs = new Set();
+    ordersSnap?.forEach(doc => {
+      const receipt = doc.data() || {};
+      if (String(receipt.type || '').toLowerCase() !== 'event'
+          || !paidStatuses.has(String(receipt.status || '').toLowerCase())
+          || receipt.verifiedOnServer !== true || receipt.isFreeEvent === true) return;
+      const reference = String(receipt.external_reference || receipt.externalRef || receipt.externalReference || '').trim();
+      const transactionKey = reference || `event-orders:${doc.id}`;
+      if (seenEventReceiptRefs.has(transactionKey)) return;
+      seenEventReceiptRefs.add(transactionKey);
+      if (reference) {
+        rows.forEach(row => {
+          if (row.source === 'registrations' && row.transactionKey === reference) row.amount = 0;
+        });
+      }
+      addSale({
+        ...receipt,
+        externalReference: reference,
+        verifiedOnServer: true,
+      }, receipt.amount ?? receipt.total, 'event-orders', doc.id);
+    });
+    const associationRefs = new Set();
+    associationOrdersSnap?.forEach(doc => {
+      const order = doc.data() || {};
+      const verifiedAssociation = order.verifiedOnServer === true
+        || Boolean(String(order.paymentId || '').trim());
+      if (String(order.status || '').toLowerCase() !== 'paid' || !verifiedAssociation) return;
+      const reference = String(order.externalReference || doc.id || '').trim();
+      if (!reference || associationRefs.has(reference)) return;
+      associationRefs.add(reference);
+      const amountCents = Number(order.amountCents);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) return;
+      const program = String(order.programLabel || 'Plano de associado').trim();
+      addSale({
+        ...order,
+        itemName: `${program} — Plano ${String(order.planName || 'Associado').trim()}`,
+        externalReference: reference,
+        paymentMethod: 'mercado_pago',
+        verifiedOnServer: true,
+      }, amountCents / 100, 'association_orders', doc.id);
+    });
     ordersSnap?.forEach(doc => {
       const order = doc.data() || {};
       if (String(order.type || '').toLowerCase() === 'event') return;
+      const reference = String(order.external_reference || order.externalRef || order.externalReference || '').trim();
+      if (reference && associationRefs.has(reference)) return;
       addSale(order, order.amount ?? order.total, 'orders', doc.id);
     });
     return rows;
   }
 
-  function buildMonthSalesSummary(registrationsSnap, ordersSnap, period) {
+  function buildMonthSalesSummary(registrationsSnap, ordersSnap, period, associationOrdersSnap = null) {
     const byDay = new Map();
-    collectMonthSalesRows(registrationsSnap, ordersSnap, period).forEach(row => {
+    collectMonthSalesRows(registrationsSnap, ordersSnap, period, associationOrdersSnap).forEach(row => {
       const existing = byDay.get(row.dateKey) || { date: row.date, amount: 0, transactionKeys: new Set() };
       existing.amount += row.amount;
       existing.transactionKeys.add(row.transactionKey);
@@ -3021,7 +3104,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     };
   }
 
-  function buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap = null) {
+  function buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap = null, associationOrdersSnap = null) {
     const paidStatuses = new Set(['paid', 'approved', 'confirmed']);
     const paymentRows = [];
     const productRows = [];
@@ -3041,19 +3124,23 @@ window.showWarningToast = function(message, title = 'Atenção') {
       }
       if (!(date instanceof Date) || !Number.isFinite(date.getTime()) ||
           date < period.start || date >= period.end) return null;
-      const isEvent = source !== 'orders';
+      const isAssociation = source === 'association_orders';
+      const isEvent = source === 'registrations' || source === 'event-orders';
       const rawMethod = String(data.paymentMethod || data.payment_method || data.paymentType || data.payment_type || '').toLowerCase();
       const method = data.paidWithTokens === true || rawMethod.includes('token') ? 'tokens' : 'pix';
-      const verified = data.verifiedOnServer === true;
+      const verified = data.verifiedOnServer === true
+        || (isAssociation && status === 'paid' && Boolean(String(data.paymentId || '').trim()));
       const value = method === 'tokens'
         ? Number(data.tokensUsed || data.tokenCost || 0)
         : Number(amountValue);
       if (!Number.isFinite(value) || value <= 0) return null;
-      const reference = String(data.external_reference || data.externalRef || '').trim();
+      const reference = String(data.external_reference || data.externalRef || data.externalReference || '').trim();
       const transactionKey = reference || `${source}:${docId}`;
       const name = isEvent
         ? resolveAdminEventName(data, eventNameMap)
-        : normalizeProductName(data.itemName || data.item || data.title || data.productName || data.description || 'Produto');
+        : isAssociation
+          ? `${String(data.programLabel || 'Plano de associado').trim()} — Plano ${String(data.planName || 'Associado').trim()}`
+          : normalizeProductName(data.itemName || data.item || data.title || data.productName || data.description || 'Produto');
       const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       return {
         date,
@@ -3096,6 +3183,28 @@ window.showWarningToast = function(message, title = 'Atenção') {
       });
     };
 
+    const associationOrderRefs = new Set();
+    associationOrdersSnap?.forEach(doc => {
+      const data = doc.data() || {};
+      const verifiedAssociation = data.verifiedOnServer === true
+        || Boolean(String(data.paymentId || '').trim());
+      if (String(data.status || '').toLowerCase() !== 'paid' || !verifiedAssociation) return;
+      const amountCents = Number(data.amountCents);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) return;
+      const reference = String(data.externalReference || doc.id || '').trim();
+      if (!reference || associationOrderRefs.has(reference)) return;
+      associationOrderRefs.add(reference);
+      const record = getRecord({
+        ...data,
+        externalReference: reference,
+        paymentMethod: 'mercado_pago',
+        verifiedOnServer: true,
+      }, 'association_orders', doc.id, amountCents / 100);
+      if (!record) return;
+      addPaymentRow(record);
+      addProductRow(record, { quantity: 1, revenue: true });
+    });
+
     // Recibos de evento são a fonte financeira preferencial; a inscrição
     // correspondente continua fornecendo a quantidade de vagas vendidas.
     ordersSnap?.forEach(doc => {
@@ -3111,6 +3220,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     registrationsSnap?.forEach(doc => {
       const data = doc.data() || {};
       const reference = String(data.external_reference || data.externalRef || '').trim();
+      if (reference && associationOrderRefs.has(reference)) return;
       if (reference) registrationRefs.add(reference);
       const record = getRecord(data, 'registrations', doc.id, data.price);
       if (!record) return;
@@ -3136,6 +3246,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
       if (String(data.type || '').toLowerCase() === 'event') return;
       const record = getRecord(data, 'orders', doc.id, data.amount ?? data.total);
       if (!record) return;
+      if (record.reference && associationOrderRefs.has(record.reference)) return;
       if ((record.reference && registrationRefs.has(record.reference))
           || (record.reference && seenProductOrderRefs.has(record.reference))) return;
       if (record.reference) seenProductOrderRefs.add(record.reference);
@@ -3177,20 +3288,20 @@ window.showWarningToast = function(message, title = 'Atenção') {
       .slice(0, 5);
   }
 
-  function buildMonthSalesDayDetail(registrationsSnap, ordersSnap, period, dateKey, eventNameMap = null) {
-    const rows = collectMonthSalesRows(registrationsSnap, ordersSnap, period)
+  function buildMonthSalesDayDetail(registrationsSnap, ordersSnap, period, dateKey, eventNameMap = null, associationOrdersSnap = null) {
+    const rows = collectMonthSalesRows(registrationsSnap, ordersSnap, period, associationOrdersSnap)
       .filter(row => row.dateKey === dateKey)
       .sort((a, b) => b.date - a.date);
     return {
       ...buildMonthSalesDetailFromRows(rows, eventNameMap),
-      ...buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap),
+      ...buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap, associationOrdersSnap),
       dateKey,
       scope: 'day',
     };
   }
 
-  function buildMonthSalesPeriodDetail(registrationsSnap, ordersSnap, period, eventNameMap = null) {
-    const rows = collectMonthSalesRows(registrationsSnap, ordersSnap, period)
+  function buildMonthSalesPeriodDetail(registrationsSnap, ordersSnap, period, eventNameMap = null, associationOrdersSnap = null) {
+    const rows = collectMonthSalesRows(registrationsSnap, ordersSnap, period, associationOrdersSnap)
       .sort((a, b) => b.date - a.date);
     const detail = buildMonthSalesDetailFromRows(rows, eventNameMap);
     const dailyByKey = new Map();
@@ -3213,7 +3324,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     });
     return {
       ...detail,
-      ...buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap),
+      ...buildMonthSalesSupplementaryData(registrationsSnap, ordersSnap, period, eventNameMap, associationOrdersSnap),
       scope: 'month',
       periodLabel: period.label,
       periodMonth: period.start.getMonth() + 1,
@@ -3225,14 +3336,16 @@ window.showWarningToast = function(message, title = 'Atenção') {
   let monthSalesRequestVersion = 0;
 
   async function loadSalesDataForPeriod(period) {
-    const [registrationsSnap, ordersSnap] = await Promise.all([
+    const [registrationsSnap, ordersSnap, associationOrdersSnap] = await Promise.all([
       loadSalesCollection(period, 'registrations'),
-      loadSalesCollection(period, 'orders')
+      loadSalesCollection(period, 'orders'),
+      loadAssociationSalesCollection(period),
     ]);
     return {
-      ...buildMonthSalesSummary(registrationsSnap, ordersSnap, period),
+      ...buildMonthSalesSummary(registrationsSnap, ordersSnap, period, associationOrdersSnap),
       registrationsSnap,
       ordersSnap,
+      associationOrdersSnap,
       period,
     };
   }
@@ -3644,6 +3757,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         monthData.period,
         dateKey,
         eventNameMap,
+        monthData.associationOrdersSnap,
       );
       listEl.innerHTML = renderMonthSalesDayDetail(detail, dateKey, eventNameMap);
     } catch (_) {
@@ -3692,6 +3806,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         dayPeriod,
         todayKey,
         eventNameMap,
+        dayData.associationOrdersSnap,
       );
       setSalesKpiValue('today', detail.total);
       listEl.innerHTML = renderMonthSalesDayDetail(detail, todayKey, eventNameMap, { showBack: false });
@@ -3729,6 +3844,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         monthData.ordersSnap,
         monthData.period,
         eventNameMap,
+        monthData.associationOrdersSnap,
       );
       const firstDayKey = `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}-01`;
       listEl.innerHTML = renderMonthSalesDayDetail(detail, firstDayKey, eventNameMap);

@@ -3563,7 +3563,7 @@ function initChat() {
         // Respostas prontas (FAQ curto). Se não bater, encaminha para WhatsApp
         const textLower = message.toLowerCase();
         const whatsNumber = '5511949830454';
-        const whatsLink = `https://wa.me/${whatsNumber}?text=${encodeURIComponent('Olá! Preciso de ajuda no site XTreino Freitas.')}`;
+        const whatsLink = `https://wa.me/${whatsNumber}?text=${encodeURIComponent('Olá! Preciso de ajuda no site da PLATAFORMA FREITAS')}`;
 
         const canned = [
             // Valores e preços (prioridade alta)
@@ -4069,7 +4069,7 @@ window.openChatProduct = openChatProduct;
 // Abrir WhatsApp diretamente
 function openWhatsAppDirect() {
     const whatsNumber = '5511949830454';
-    const message = encodeURIComponent('Olá! Preciso de ajuda no site XTreino Freitas.');
+    const message = encodeURIComponent('Olá! Preciso de ajuda no site da PLATAFORMA FREITAS');
     const whatsLink = `https://wa.me/${whatsNumber}?text=${message}`;
     window.open(whatsLink, '_blank');
 }

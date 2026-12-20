@@ -25,6 +25,7 @@ const routes: Record<string, string> = {
   "confirm-purchase": "confirm-purchase",
   "check-payment-status": "confirm-purchase",
   "check-pix-status": "confirm-purchase",
+  "admin-association-sales": "admin-association-sales",
   "pay-with-tokens": "pay-with-tokens",
   "seller-central": "seller-central",
   "mp-webhook": "mp-webhook",
