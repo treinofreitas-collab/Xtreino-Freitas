@@ -5496,7 +5496,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         else if (btnExport) {
           const h = btnExport.getAttribute('data-export-hour');
           try {
-            const text = await buildExportList(date, ovEventType, h);
+            const text = await buildExportList(date, ovEventType, h, eventName);
             let copied = false;
             if (navigator.clipboard?.writeText) {
               try {
@@ -6732,7 +6732,7 @@ function formatStandardSlotExport(hour, slots) {
 }
 
 // ===== Exportação de lista por horário =====
-async function buildExportList(date, eventType, hour){
+async function buildExportList(date, eventType, hour, eventName = ''){
   const hh = String(hour).match(/(\d{1,2})/)?.[1] || '';
   const { collection, getDocs, query, where } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
   const regs = collection(window.firebaseDb,'registrations');
@@ -6792,6 +6792,10 @@ async function buildExportList(date, eventType, hour){
   for (let i=1;i<=capacity;i++){
     const t = teams[i-1]?.name || '';
     slots.push({ idx: i, team: t });
+  }
+  if (isCampSeason8EventName(eventName)) {
+    const { formatCampSeason8Export } = await import('./js/camp-season-8-export.mjs?v=season-8-export-v1');
+    return formatCampSeason8Export(date, hh, slots);
   }
   const dd = date.split('-');
   const dateBr = dd.length===3 ? `${dd[2]}/${dd[1]}` : date;

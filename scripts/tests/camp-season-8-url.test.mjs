@@ -14,7 +14,7 @@ test('Camp Season 8 has a unique /camp-s8 URL in Admin, Preview and Netlify', as
   ]);
 
   assert.match(adminHtml, /<option value="camp-season-8">Camp Season 8 → \/camp-s8<\/option>/);
-  assert.match(adminHtml, /admin\.js\?v=camp-season-8-url-v1/);
+  assert.match(adminHtml, /admin\.js\?v=camp-season-8-export-v1/);
   assert.match(adminJs, /urlType === 'camp-season-8' && \(category !== 'camp' \|\| !isCampSeason8EventName\(name\)\)/);
   assert.match(adminJs, /usesCampSeason8Url \? 'camp-s8'/);
   assert.match(adminJs, /ev\.urlSlug === 'camp-s8'/);
