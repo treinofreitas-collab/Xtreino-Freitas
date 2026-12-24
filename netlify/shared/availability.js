@@ -1,5 +1,5 @@
 const UNAVAILABLE_MESSAGE = "Não foi possível confirmar as vagas agora. Nenhuma cobrança foi iniciada. Tente novamente.";
-const CAMP_SEASON_7_START_DATE = "2026-12-21";
+const CAMP_SEASON_7_START_DATE = "2027-01-04";
 const CAMP_SEASON_8_START_DATE = "2027-01-25";
 const ACTIVE_STATUSES = new Set(["paid", "confirmed", "approved", "lisagem_gratis"]);
 const DEFAULT_CAPACITIES = {
@@ -184,7 +184,7 @@ async function checkAvailability(db, body) {
     return { available: false, message: "Este evento não está disponível para reservas." };
   }
   if (isCampSeason7(config) && date < CAMP_SEASON_7_START_DATE) {
-    return { available: false, message: "As vagas do Camp Season 7 estão disponíveis a partir de 21/12/2026." };
+    return { available: false, message: "As vagas do Camp Season 7 estão disponíveis a partir de 04/01/2027." };
   }
   if (isCampSeason8(config) && date < CAMP_SEASON_8_START_DATE) {
     return { available: false, message: "As vagas do Camp Season 8 estão disponíveis a partir de 25/01/2027." };

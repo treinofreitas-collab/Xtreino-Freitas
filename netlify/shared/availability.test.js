@@ -121,7 +121,7 @@ test("availability rejects malformed team candidates", () => {
   }), /Lista de times inválida/);
 });
 
-test("Camp Season 7 keeps dates before 21 December closed and opens bookings on 21 December", async () => {
+test("Camp Season 7 keeps dates before 4 January closed and opens bookings on 4 January", async () => {
   const eventId = "season-7-event";
   const eventConfig = {
     [`adminEvents/${eventId}`]: {
@@ -139,15 +139,15 @@ test("Camp Season 7 keeps dates before 21 December closed and opens bookings on 
   };
   const beforeStart = await checkAvailability(database(eventConfig), {
     ...campRequest,
-    date: "2026-12-20",
+    date: "2027-01-03",
   });
   assert.equal(beforeStart.available, false);
-  assert.match(beforeStart.message, /21\/12\/2026/);
+  assert.match(beforeStart.message, /04\/01\/2027/);
 
   const onStartDateDb = database(eventConfig);
   const onStartDate = await checkAvailability(onStartDateDb, {
     ...campRequest,
-    date: "2026-12-21",
+    date: "2027-01-04",
   });
   assert.equal(onStartDate.available, true);
   assert.ok(onStartDateDb.reads.some(read => read.name === "adminEvents" && read.id === eventId));
@@ -216,7 +216,7 @@ test("availability does not count Modo Liga registrations against Camp Season 7 
   };
   const campRequest = {
     ...request,
-    date: "2026-12-21",
+    date: "2027-01-04",
     eventType: "modo-liga",
     adminEventId: campId,
     selectedTimes: ["Quarta - 20h"],
@@ -607,7 +607,7 @@ test("legacy event_type lock fields stay scoped and recognize Modo Liga aliases"
 test("dynamic-event locks stay scoped to the selected event ID", async () => {
   const eventId = "Season7Document";
   const eventType = "modo-liga";
-  const date = "2026-12-21";
+  const date = "2027-01-04";
   const request = {
     date,
     eventType,

@@ -886,7 +886,7 @@ test("Solo purchase pricing honors existing name-scoped date locks", async () =>
   }), /Horário indisponível/);
 });
 
-test("Camp Season 7 uses its exact catalog event and rejects bookings before 21/12/2026", async () => {
+test("Camp Season 7 uses its exact catalog event and rejects bookings before 04/01/2027", async () => {
   currentDb = fakeDatabase({
     "adminEvents/camp-freitas": { name: "Camp Freitas", eventType: "camp-freitas", preco: 8, status: "Aberto" },
     "adminEvents/Season7Event": {
@@ -897,10 +897,10 @@ test("Camp Season 7 uses its exact catalog event and rejects bookings before 21/
   const registration = {
     eventType: "camp-freitas", adminEventId: "Season7Event", eventLinkDateScoped: true,
     title: "CAMPEONATO SEASON 7 - INÍCIO: 21/12 - Slot 1",
-    date: "2026-12-20", schedule: "Domingo - 19h",
+    date: "2027-01-03", schedule: "Domingo - 19h",
   };
-  await assert.rejects(eventPrice(currentDb, registration), /começam em 21\/12\/2026/);
-  registration.date = "2026-12-21";
+  await assert.rejects(eventPrice(currentDb, registration), /começam em 04\/01\/2027/);
+  registration.date = "2027-01-04";
   assert.equal((await eventPrice(currentDb, registration)).cents, 300);
 });
 

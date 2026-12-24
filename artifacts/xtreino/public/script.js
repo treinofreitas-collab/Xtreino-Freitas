@@ -4523,6 +4523,7 @@ const scheduleConfig =
     // 'camisa': { label: 'Camisa Oficial Org Freitas', price: 89.90, isProduct: true }
 };
 const CAMP_SEASON_7_START_DATE = '2026-12-21';
+const CAMP_SEASON_7_RESERVATION_START_DATE = '2027-01-04';
 const CAMP_SEASON_8_START_DATE = '2027-01-25';
 
 function isCampSeason7Name(value) {
@@ -5440,7 +5441,7 @@ function openScheduleModal(eventType, options = {}) {
         if (isCampSeason7ScheduleConfig(activeConfig) || isCampSeason8ScheduleConfig(activeConfig)) {
             const startDate = isCampSeason8ScheduleConfig(activeConfig)
                 ? (activeConfig.startDate || CAMP_SEASON_8_START_DATE)
-                : (activeConfig.startDate || CAMP_SEASON_7_START_DATE);
+                : (activeConfig.startDate || CAMP_SEASON_7_RESERVATION_START_DATE);
             dateInput.min = startDate;
             dateInput.value = todayStr > startDate ? todayStr : startDate;
             updateSelectedDate();
@@ -5972,7 +5973,7 @@ function isValidScheduleDate(dateStr, eventType) {
     // Regras específicas por evento
     const activeConfig = getActiveScheduleConfig(eventType);
     if (isCampSeason7ScheduleConfig(activeConfig)) {
-        return dateStr >= (activeConfig.startDate || CAMP_SEASON_7_START_DATE);
+        return dateStr >= (activeConfig.startDate || CAMP_SEASON_7_RESERVATION_START_DATE);
     }
     if (isCampSeason8ScheduleConfig(activeConfig)) {
         return dateStr >= (activeConfig.startDate || CAMP_SEASON_8_START_DATE);
@@ -6032,7 +6033,7 @@ async function renderScheduleTimes() {
         stopScheduleAvailabilityListener();
         let msg = 'Esta data não está disponível para este evento.';
         if (eventType === 'xtreino-tokens') msg = 'Agendamentos não disponíveis em datas passadas.';
-        else if (isCampSeason7ScheduleConfig(getActiveScheduleConfig(eventType))) msg = 'As vagas do Camp Season 7 estão disponíveis a partir de 21/12/2026.';
+        else if (isCampSeason7ScheduleConfig(getActiveScheduleConfig(eventType))) msg = 'As vagas do Camp Season 7 estão disponíveis a partir de 04/01/2027.';
         else if (isCampSeason8ScheduleConfig(getActiveScheduleConfig(eventType))) msg = 'As vagas do Camp Season 8 estão disponíveis a partir de 25/01/2027.';
         else if (eventType === 'camp-freitas') msg = 'Camp Freitas (Semifinal) disponível somente em 22/11 e 23/11 às 17h.';
         else if (eventType === 'camp-final') msg = 'Vaga Direto na Final disponível apenas em 28/11 às 18h.';
@@ -8645,7 +8646,7 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
             const activeDateConfig = getActiveScheduleConfig(rawEventType);
             const isSeason7Date = isCampSeason7ScheduleConfig(activeDateConfig);
             alert(isSeason7Date
-                ? 'A data selecionada não está disponível para este evento. O Camp Season 7 começa em 21/12/2026.'
+                ? 'A data selecionada não está disponível para este evento. As reservas do Camp Season 7 começam em 04/01/2027.'
                 : 'A data selecionada não está disponível para este evento.');
             if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldText; }
             return;
@@ -11413,7 +11414,7 @@ async function loadDynamicEvents() {
                 urlSlug: ev.urlSlug || '',
                 adminEventId: d.id,
                 dateScopedEventLinks: isSeason7 || isSeason8,
-                ...(isSeason7 ? { startDate: CAMP_SEASON_7_START_DATE } : {}),
+                ...(isSeason7 ? { startDate: CAMP_SEASON_7_RESERVATION_START_DATE } : {}),
                 ...(isSeason8 ? { startDate: CAMP_SEASON_8_START_DATE } : {}),
                 slots: ['14h','15h','16h','17h','18h','19h','20h','21h','22h','23h'],
             };
