@@ -136,6 +136,10 @@ import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'http
 import { createUserDocsStore, createUserDocsFirestoreAdapter } from './js/user-docs-store.mjs?v=customer-orders-query-isolation-2';
 import { isDisplayableEventRegistration } from './js/customer-event-orders.mjs?v=customer-order-recovery-1';
 import {
+    createCampSeason8BannerButton,
+    isCampSeason8BannerEligible,
+} from './js/camp-season-8-banner.mjs?v=camp-season-8-confirmed-banner-v1';
+import {
     getGeneralRankingPage,
     getGeneralRankingTeamPositionsByIds,
     getGeneralRankingTeamPositionsByNames,
@@ -1779,6 +1783,8 @@ async function loadOrders() {
                 paidWithTokens: d.data.paidWithTokens === true,
                 tokensUsed: d.data.tokensUsed || d.data.tokenCost || 0,
                 teamName: d.data.teamName || d.data.team || d.data.name || '',
+                teamLogoUrl: d.data.teamLogoUrl || d.data.logoOriginalUrl || '',
+                teamLogoUploadedAtPurchase: d.data.teamLogoUploadedAtPurchase === true,
                 email: d.data.email || null,
                 contact: d.data.contact || d.data.phone || null,
                 whatsappLink: d.data.whatsappLink || d.data.groupLink || d.data.group_link || null,
@@ -1921,6 +1927,7 @@ async function displayAllOrdersPaginated() {
                 tokensUsed: order.tokensUsed, // será substituído pela soma depois
                 paidWithTokens: order.paidWithTokens,
                 status: order.status,
+                bannerTeams: new Map(),
                 items: []
             };
         }
@@ -1933,8 +1940,24 @@ async function displayAllOrdersPaginated() {
             id: order.id,
             tokensUsed: order.tokensUsed || 0,
             modoLigaSpecLetter: order.modoLigaSpecLetter || '',
-            modoLigaSpecAvatar: order.modoLigaSpecAvatar || ''
+            modoLigaSpecAvatar: order.modoLigaSpecAvatar || '',
+            teamName: order.teamName || '',
+            teamLogoUrl: order.teamLogoUrl || '',
+            teamLogoUploadedAtPurchase: order.teamLogoUploadedAtPurchase === true,
         });
+        if (isCampSeason8BannerEligible(order)) {
+            const key = `${String(order.teamName || 'Equipe').toLocaleLowerCase('pt-BR')}\u0000${order.teamLogoUrl}`;
+            if (!groups[groupKey].bannerTeams.has(key)) {
+                groups[groupKey].bannerTeams.set(key, {
+                    eventType: order.eventType,
+                    title: order.title,
+                    registrationId: order.id,
+                    teamName: order.teamName || 'Equipe',
+                    teamLogoUrl: order.teamLogoUrl,
+                    teamLogoUploadedAtPurchase: true,
+                });
+            }
+        }
     });
 
     // Calcula o total de tokens para cada grupo
@@ -1956,7 +1979,7 @@ async function displayAllOrdersPaginated() {
     const endIndex = startIndex + ordersPerPage;
     const currentGroups = groupedOrders.slice(startIndex, endIndex);
 
-    const ordersHTML = await Promise.all(currentGroups.map(async group => {
+    const ordersHTML = await Promise.all(currentGroups.map(async (group, groupIndex) => {
         const itemsHTML = await Promise.all(group.items.map(async item => {
             const whatsappButton = eventAccessPlaceholder(item.id);
             const hourDisplay = item.schedule ? (item.schedule.split(' - ')[1] || item.schedule) : (item.hour || '');
@@ -2004,12 +2027,24 @@ async function displayAllOrdersPaginated() {
                 <div class="space-y-2">
                     ${itemsHTML.join('')}
                 </div>
+                ${group.bannerTeams.size
+                    ? `<div class="mt-3 flex flex-wrap gap-2" data-camp-season-8-banner-group="${groupIndex}"></div>`
+                    : ''}
             </div>
         `;
     }));
 
     const paginationHTML = generatePaginationHTML(currentPage, totalPages);
     container.innerHTML = ordersHTML.join('') + paginationHTML;
+    currentGroups.forEach((group, groupIndex) => {
+        if (!group.bannerTeams.size) return;
+        const target = container.querySelector(`[data-camp-season-8-banner-group="${groupIndex}"]`);
+        if (!target) return;
+        for (const team of group.bannerTeams.values()) {
+            const button = createCampSeason8BannerButton(team);
+            if (button) target.appendChild(button);
+        }
+    });
     await hydrateEventAccessLinks(container);
 }
 

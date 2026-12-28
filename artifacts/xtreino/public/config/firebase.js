@@ -1,6 +1,8 @@
 // Firebase client initialization via ES Modules (CDN)
 // Para habilitar, defina window.FIREBASE_CONFIG com as credenciais do projeto Firebase.
 
+import '../js/camp-season-8-banner.mjs?v=camp-season-8-confirmed-banner-v1';
+
 let app = null;
 let auth = null;
 let db = null;

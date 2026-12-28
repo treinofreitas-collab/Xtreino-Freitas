@@ -9027,6 +9027,8 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
                     _regPayloads.push({
                         _meta: {
                             team: team.name,
+                            teamLogoUrl: _teamLogoDataMap[team.name]?.url || null,
+                            teamLogoUploadedAtPurchase: Boolean(_teamLogoDataMap[team.name]?.url),
                             slotNum,
                             slotDisplay,
                             schedule: p.schedule,
@@ -9039,6 +9041,7 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
                         teamName: team.name,
                         teamLogoUrl: isSoloPlayerEvent ? null : (_teamLogoDataMap[team.name]?.url || _equipeAtual?.logoOriginalUrl || null),
                         teamLogoThumb: isSoloPlayerEvent ? null : (_teamLogoDataMap[team.name]?.thumb || _equipeAtual?.logoUrl || null),
+                        teamLogoUploadedAtPurchase: Boolean(_teamLogoDataMap[team.name]?.url),
                         ...(isModoLigaBooking() && team.logoBase64
                             ? { modoLigaSpecLogoUploaded: true }
                             : {}),
@@ -9116,6 +9119,8 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
                 assignedSlotsData.push({
                     regId: docRef.id,
                     team: m.team,
+                    teamLogoUrl: m.teamLogoUrl,
+                    teamLogoUploadedAtPurchase: m.teamLogoUploadedAtPurchase,
                     slotNum: m.slotNum,
                     slotDisplay: m.slotDisplay,
                     schedule: m.schedule,
@@ -9736,6 +9741,9 @@ function showSlotConfirmationModal(slots, eventName, isLiga, eventId, groupLink,
             <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700 mb-4 text-center">
                 💡 Você receberá a lista de Slots junto com o ID E SENHA no GRUPO!
             </div>
+            ${isCampSeason8Name(eventName) || isCampSeason8Name(eventId)
+                ? '<div id="campSeason8BannerDownloads" class="mb-4 flex flex-col gap-2" aria-live="polite"></div>'
+                : ''}
             <div class="flex flex-col gap-2">
                 ${accessReference ? '<div id="confirmedEventAccessLinks" class="flex flex-col gap-2 p-3 rounded-xl bg-teal-50 border border-teal-200" role="status" aria-live="polite">Consultando os links dos horários confirmados...</div>' : ''}
                 <button onclick="document.getElementById('slotConfirmModal').remove()"
@@ -9745,6 +9753,43 @@ function showSlotConfirmationModal(slots, eventName, isLiga, eventId, groupLink,
             </div>
         </div>`;
     document.body.appendChild(div);
+    const bannerActions = div.querySelector('#campSeason8BannerDownloads');
+    const bannerTeams = new Map();
+    if (bannerActions) {
+        slots.forEach(slot => {
+            if (slot.teamLogoUploadedAtPurchase !== true || !/^https?:\/\//i.test(String(slot.teamLogoUrl || ''))) return;
+            const teamName = String(slot.team || slot.teamName || 'Equipe').trim() || 'Equipe';
+            const logoUrl = String(slot.teamLogoUrl).trim();
+            bannerTeams.set(`${teamName.toLocaleLowerCase('pt-BR')}\u0000${logoUrl}`, {
+                teamName,
+                teamLogoUrl: logoUrl,
+                teamLogoUploadedAtPurchase: true,
+                registrationId: slot.regId || slot.registrationId || slot.id || '',
+                title: eventName,
+                eventType: eventId,
+            });
+        });
+        if (bannerTeams.size) {
+            bannerActions.innerHTML = '<p class="text-center text-sm font-semibold text-gray-700">Seu banner personalizado está disponível:</p>';
+            const attachBannerButtons = (attempt = 0) => {
+                if (!bannerActions.isConnected) return;
+                const createButton = window.createCampSeason8BannerButton;
+                if (typeof createButton === 'function') {
+                    for (const team of bannerTeams.values()) {
+                        const button = createButton(team);
+                        if (button) bannerActions.appendChild(button);
+                    }
+                } else if (attempt < 20) {
+                    setTimeout(() => attachBannerButtons(attempt + 1), 50);
+                } else {
+                    bannerActions.textContent = 'Não foi possível preparar o banner agora. Você pode baixá-lo depois em Minha conta > Meus Pedidos.';
+                }
+            };
+            attachBannerButtons();
+        } else {
+            bannerActions.remove();
+        }
+    }
     if (accessReference) {
         const target = div.querySelector('#confirmedEventAccessLinks');
         import('./js/event-access-client.mjs')
@@ -10132,12 +10177,15 @@ async function processSuccessfulPayment(externalRef = null) {
                 : (data.title || data.eventType || 'Evento');
         }
         assignedSlots.push({
+            regId: d.id,
             team:     data.teamName || data.email || 'Time',
             slot:     data.slotDisplay || null,
             schedule: data.schedule || '',
             isLiga:   data.isLiga || false,
             modoLigaSpecLetter: data.modoLigaSpecLetter || '',
             modoLigaSpecAvatar: data.modoLigaSpecAvatar || '',
+            teamLogoUrl: data.teamLogoUrl || data.logoOriginalUrl || null,
+            teamLogoUploadedAtPurchase: data.teamLogoUploadedAtPurchase === true,
         });
         if (!groupLink && data.groupLink) groupLink = data.groupLink;
     });
@@ -10613,6 +10661,7 @@ async function createRegistrationsForEvent(eventType, datesToUse, teamsData, tim
                     teamName: finalTeamName,
                     teamLogoUrl: teamLogoUrl,
                     teamLogoThumb: teamLogoThumb,
+                    teamLogoUploadedAtPurchase: Boolean(_logoData?.url),
                     teamId: _equipeAtual?.id || null,
                     ...(isModoLigaBooking() && team.logoBase64
                         ? { modoLigaSpecLogoUploaded: true }
@@ -10652,6 +10701,8 @@ async function createRegistrationsForEvent(eventType, datesToUse, teamsData, tim
                     isLiga,
                     modoLigaSpecLetter: team.modoLigaSpecLetter || '',
                     modoLigaSpecAvatar: team.modoLigaSpecAvatar || '',
+                    teamLogoUrl: _logoData?.url || null,
+                    teamLogoUploadedAtPurchase: Boolean(_logoData?.url),
                 });
                 pendingWrites.push({ payload, affiliate: {
                     amount: price,
