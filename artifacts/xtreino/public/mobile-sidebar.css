@@ -1,4 +1,4 @@
-/* Shared right-side navigation drawer for the mobile section pages. */
+/* Shared left-side navigation drawer for the mobile section pages. */
 .mobile-menu-toggle {
     display: inline-flex;
     width: 42px;
@@ -41,21 +41,21 @@
 }
 .mobile-side-drawer {
     position: fixed;
-    inset: 0 0 0 auto;
+    inset: 0 auto 0 0;
     z-index: 131;
     display: flex;
     width: min(84vw, 340px);
     flex-direction: column;
     padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
-    border-left: 1px solid var(--xt-line, var(--mb-line, #dce5df));
+    border-right: 1px solid var(--xt-line, var(--mb-line, #dce5df));
     background:
-        radial-gradient(ellipse at 100% 0, rgba(9, 215, 209, .08), transparent 38%),
+        radial-gradient(ellipse at 0 0, rgba(9, 215, 209, .08), transparent 38%),
         linear-gradient(180deg, #fbfcf8 0%, var(--xt-card, var(--mb-card, #fffefa)) 100%);
-    box-shadow: -18px 0 48px rgba(9, 30, 28, .28);
+    box-shadow: 18px 0 48px rgba(9, 30, 28, .28);
     color: var(--xt-deep, var(--mb-deep, #12201f));
     overflow-y: auto;
     overscroll-behavior: contain;
-    transform: translateX(104%);
+    transform: translateX(-104%);
     visibility: hidden;
     transition: transform .24s ease, visibility .24s ease;
 }
@@ -230,6 +230,11 @@
 }
 body.mobile-drawer-open {
     overflow: hidden !important;
+}
+@media (max-width: 767px) {
+    #profileAvatarDesktop {
+        display: none !important;
+    }
 }
 @media (min-width: 768px) {
     .mobile-menu-toggle,

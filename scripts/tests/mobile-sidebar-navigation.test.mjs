@@ -43,7 +43,7 @@ test('mobile drawer adds secondary links and keeps the existing bottom navigatio
   assert.match(indexHtml, /href="ranking\.html"/);
   assert.match(indexHtml, /href="mercado-da-bala\/"/);
   assert.match(indexHtml, /<nav class="mobile-bottom-nav md:hidden">/);
-  assert.match(indexHtml, /mobile-sidebar\.css\?v=mobile-side-menu-2/);
+  assert.match(indexHtml, /mobile-sidebar\.css\?v=mobile-side-menu-4/);
 });
 
 test('mobile drawer follows the requested destination order', () => {
@@ -67,7 +67,7 @@ test('mobile drawer is available from ranking and Mercado da Bala pages', () => 
     assert.match(page, /id="mobileSideMenu"[^>]*aria-modal="true"[^>]*aria-hidden="true" inert/);
     assert.match(page, /id="mobileDrawerBackdrop"/);
     assert.ok(page.includes(scriptPath + '?v=mobile-sidebar-1'));
-    assert.ok(page.includes(cssPath + '?v=mobile-side-menu-2'));
+     assert.ok(page.includes(cssPath + '?v=mobile-side-menu-4'));
 
     const labels = getDrawerLabels(page);
     assert.deepEqual(labels, [
@@ -91,7 +91,8 @@ test('mobile drawer has keyboard dismissal, focus containment, and mobile-only s
   assert.match(drawerScript, /aria-expanded/);
   assert.match(drawerScript, /mobile-drawer-open/);
   assert.match(mobileCss, /@media \(min-width: 768px\)[\s\S]*?\.mobile-side-drawer/);
-  assert.match(mobileCss, /\.mobile-side-drawer\s*\{[\s\S]*?inset:\s*0 0 0 auto;[\s\S]*?transform:\s*translateX\(104%\)/);
+  assert.match(mobileCss, /\.mobile-side-drawer\s*\{[\s\S]*?inset:\s*0 auto 0 0;[\s\S]*?transform:\s*translateX\(-104%\)/);
+  assert.match(mobileCss, /@media \(max-width: 767px\)[\s\S]*?#profileAvatarDesktop\s*\{\s*display:\s*none\s*!important/);
   assert.match(mobileCss, /\.mobile-side-drawer\.is-open\s*\{[\s\S]*?transform:\s*translateX\(0\)/);
   assert.match(mobileCss, /\.mobile-drawer-header::before[\s\S]*?linear-gradient/);
   assert.match(mobileCss, /\.mobile-drawer-link\.is-active[\s\S]*?linear-gradient/);
