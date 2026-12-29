@@ -58,6 +58,16 @@ test('mobile drawer follows the requested destination order', () => {
   ]);
 });
 
+test('profile avatar is desktop-only while mobile account access remains', () => {
+  const avatarButton = indexHtml.match(/<button\b(?=[^>]*\bid="profileAvatarDesktop")[^>]*>/)?.[0] || '';
+  const avatarClasses = avatarButton.match(/\bclass="([^"]*)"/)?.[1]?.split(/\s+/) || [];
+
+  assert.ok(avatarButton, 'the desktop profile avatar button should exist');
+  assert.ok(avatarClasses.includes('hidden'), 'the avatar should be hidden on mobile');
+  assert.ok(avatarClasses.includes('md:flex'), 'the avatar should return at the desktop breakpoint');
+  assert.match(indexHtml, /id="accountBtnMobile"[^>]*onclick="window\.location\.href='client\.html'/);
+});
+
 test('mobile drawer is available from ranking and Mercado da Bala pages', () => {
   for (const [page, scriptPath, cssPath] of [
     [rankingHtml, 'js/mobile-sidebar.js', 'mobile-sidebar.css'],
