@@ -232,7 +232,8 @@ body.mobile-drawer-open {
     overflow: hidden !important;
 }
 @media (max-width: 767px) {
-    #profileAvatarDesktop {
+    #profileAvatarDesktop,
+    #profileAvatarMobile {
         display: none !important;
     }
 }
