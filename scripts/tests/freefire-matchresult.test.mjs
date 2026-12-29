@@ -5,6 +5,7 @@ import { createMatchResultView } from '../../artifacts/xtreino/public/js/admin-f
 import {
   applyMatchResultStandingsLogos,
   buildModoLigaPurchaseLogoCatalog,
+  calculateMatchResultSingleDropStandings,
   getCenteredContainRect,
   getAutoConfirmedRosterFingerprint,
   getImageEventTemplateInfo,
@@ -24,6 +25,13 @@ import {
   withModoLigaPurchaseTimeout,
 } from '../../artifacts/xtreino/public/js/admin-freefire-scoring.mjs';
 import { specLogoCodeForLetter } from '../../artifacts/xtreino/public/js/admin-spec-logos.mjs';
+import {
+  aggregateMatchResultMvpPlayers,
+  getMatchResultArtworkLayout,
+  renderMatchResultLiveTable,
+  renderMatchResultMvp,
+  renderMatchResultPostDropPair,
+} from '../../artifacts/xtreino/public/js/freefire-matchresult-art-exports.mjs';
 import {
   LBFF_PLACEMENT_POINTS_15,
   calculateMatchResultStandings,
@@ -962,4 +970,437 @@ test('renders MatchResult safely and keeps exports blocked for missing event art
   assert.doesNotMatch(container.innerHTML, /data-template-file/);
   view.destroy();
   assert.equal(container.innerHTML, '');
+});
+function identifiedTeamBlock(teamName, rank, players) {
+  const kills = players.reduce((sum, player) => sum + player.kills, 0);
+  const rankPoints = LBFF_PLACEMENT_POINTS_15[rank - 1];
+  return [
+    `TeamName: ${teamName}  Rank: ${rank}  KillScore: ${kills}  RankScore: ${rankPoints}  TotalScore: ${kills + rankPoints}`,
+    ...players.map(player => `NAME: ${player.name}  ID: ${player.id}  KILL: ${player.kills}`),
+  ].join('\n');
+}
+
+test('aggregates MVPs by unique player ID from the selected MatchResult drops', () => {
+  const roster = [
+    { slot: 1, teamName: 'ASTON VILLA' },
+    { slot: 2, teamName: 'WG7-KIDS' },
+  ];
+  const drops = [
+    {
+      reviewed: true,
+      parsed: parseMatchResultLog([
+        identifiedTeamBlock('ASTON VILLA', 1, [
+          { name: 'Player A', id: '100', kills: 3 },
+          { name: 'Player B', id: '200', kills: 1 },
+        ]),
+        identifiedTeamBlock('WG7-KIDS', 2, [
+          { name: 'Player C', id: '300', kills: 2 },
+        ]),
+      ].join('\n')),
+    },
+    {
+      reviewed: true,
+      parsed: parseMatchResultLog([
+        identifiedTeamBlock('ASTON VILLA', 1, [
+          { name: 'Player A', id: '100', kills: 2 },
+        ]),
+        identifiedTeamBlock('WG7-KIDS', 2, [
+          { name: 'Player C', id: '300', kills: 4 },
+          { name: 'Player D', id: '400', kills: 3 },
+        ]),
+      ].join('\n')),
+    },
+  ];
+
+  const mvps = aggregateMatchResultMvpPlayers(drops, 2, roster);
+  assert.deepEqual(mvps.slice(0, 3).map(({ id, name, teamName, kills }) => ({
+    id, name, teamName, kills,
+  })), [
+    { id: '300', name: 'Player C', teamName: 'WG7-KIDS', kills: 6 },
+    { id: '100', name: 'Player A', teamName: 'ASTON VILLA', kills: 5 },
+    { id: '400', name: 'Player D', teamName: 'WG7-KIDS', kills: 3 },
+  ]);
+  assert.equal(aggregateMatchResultMvpPlayers(drops, 1, roster)[0].kills, 3);
+  const onlyReviewed = aggregateMatchResultMvpPlayers(
+    [{ ...drops[0], reviewed: false }, drops[1]],
+    2,
+    roster,
+  );
+  assert.equal(onlyReviewed.length, 3);
+  assert.equal(onlyReviewed.find(player => player.id === '100').kills, 2);
+});
+
+test('calculates post-drop standings from only the selected MatchResult log', () => {
+  const roster = Array.from({ length: 15 }, (_, index) => ({
+    slot: index + 1,
+    teamName: `TEAM ${index + 1}`,
+  }));
+  const drop1 = {
+    index: 0,
+    parsed: parseMatchResultLog([
+      teamBlock('TEAM 1', 1, [3]),
+      teamBlock('TEAM 2', 2, [5]),
+      teamBlock('TEAM 3', 3, [20]),
+    ].join('\n')),
+  };
+  const drop2 = {
+    index: 1,
+    parsed: parseMatchResultLog([
+      teamBlock('TEAM 1', 1, [9]),
+      teamBlock('TEAM 2', 2, [11]),
+    ].join('\n')),
+  };
+
+  const standings = calculateMatchResultSingleDropStandings(drop1, roster);
+  assert.equal(standings.length, 15);
+  assert.equal(standings[0].teamName, 'TEAM 3');
+  assert.equal(standings[0].points, 28);
+  for (let index = 1; index < standings.length; index += 1) {
+    assert.ok(standings[index - 1].points >= standings[index].points);
+  }
+  assert.equal(standings.find(team => team.teamName === 'TEAM 1').kills, 3);
+  assert.equal(standings.find(team => team.teamName === 'TEAM 2').kills, 5);
+  assert.notEqual(
+    standings.find(team => team.teamName === 'TEAM 1').kills,
+    calculateMatchResultSingleDropStandings(drop2, roster)
+      .find(team => team.teamName === 'TEAM 1').kills,
+  );
+});
+
+test('keeps each Freitas MatchResult artwork layout inside its supplied 1920x1080 canvas', async () => {
+  const live = getMatchResultArtworkLayout('liveTable', 1920, 1080);
+  const p1 = getMatchResultArtworkLayout('postDropP1', 1920, 1080);
+  const p2 = getMatchResultArtworkLayout('postDropP2', 1920, 1080);
+  const mvp = getMatchResultArtworkLayout('mvp', 1920, 1080);
+
+  assert.ok(Math.abs(live.rowStartY - 123.12) < 1);
+  assert.ok(Math.abs(live.rowPitch - 53.676) < 1);
+  assert.ok(Math.abs(live.rowTextOffsetY - 6.48) < 0.1);
+  assert.ok(Math.abs(live.winsCenterX - 1591.68) < 0.1);
+  assert.ok(Math.abs(live.killsCenterX - 1681.92) < 0.1);
+  assert.ok(Math.abs(live.pointsCenterX - 1776) < 0.1);
+  assert.ok(Math.abs((live.rowStartY + live.rowPitch * 14) - 874.584) < 2);
+  assert.equal(live.rowStartY + live.rowPitch * 14 < 1080, true);
+  assert.equal(p1.count, 8);
+  assert.equal(p2.count, 7);
+  assert.equal(p1.firstRank, 1);
+  assert.equal(p2.firstRank, 9);
+  assert.equal(p1.xCenters.length, 8);
+  assert.equal(p2.xCenters.length, 7);
+  assert.ok(Math.abs(p1.logoMaxWidth - 91.2) < 0.1);
+  assert.ok(Math.abs(p1.logoMaxHeight - 121.5) < 0.1);
+  assert.ok(Math.abs(p2.logoMaxWidth - 104.4) < 0.1);
+  assert.ok(Math.abs(p2.logoMaxHeight - 133.65) < 0.1);
+  assert.equal(p1.teamLogoScale, 1.2);
+  assert.equal(p2.teamLogoScale, 1.2);
+  assert.ok(Math.abs(p1.logoCenterY - 839.484) < 0.1);
+  assert.ok(Math.abs(p2.logoCenterY - 841.536) < 0.1);
+  assert.ok(Math.abs(p1.teamNameCenterY - 921.996) < 0.1);
+  assert.ok(Math.abs(p2.teamNameCenterY - 928.476) < 0.1);
+  assert.ok(Math.abs(p1.pointsCenterY - 955.48) < 0.1);
+  assert.ok(Math.abs(p2.pointsCenterY - 965.956) < 0.1);
+  assert.equal(p1.logoShiftX, 6);
+  assert.equal(p2.logoShiftX, 6);
+  assert.equal(p1.teamNameFontSize, 16);
+  assert.equal(p2.teamNameFontSize, 16);
+  assert.equal(p1.pointsFontSize, 18);
+  assert.equal(p2.pointsFontSize, 18);
+  assert.deepEqual(p1.xCenters.map(value => Math.round(value)), [
+    136, 288, 440, 591, 744, 898, 1052, 1206,
+  ]);
+  assert.deepEqual(p1.teamNameXCenters.map(value => Math.round(value)), [
+    136, 288, 440, 591, 744, 898, 1052, 1206,
+  ]);
+  assert.deepEqual(p1.pointsXCenters.map(value => Math.round(value)), [
+    136, 288, 440, 591, 744, 898, 1052, 1206,
+  ]);
+  assert.deepEqual(p2.xCenters.map(value => Math.round(value)), [
+    146, 320, 494, 667, 842, 1017, 1193,
+  ]);
+  assert.deepEqual(p2.teamNameXCenters.map(value => Math.round(value)), [
+    146, 320, 494, 667, 841, 1017, 1193,
+  ]);
+  assert.deepEqual(p2.pointsXCenters.map(value => Math.round(value)), [
+    146, 320, 494, 667, 842, 1017, 1193,
+  ]);
+  assert.equal(mvp.players.length, 3);
+  for (const player of mvp.players) {
+    assert.ok(Math.abs(player.textCenterX - player.centerX - 38.4) < 1);
+    assert.ok(Math.abs(player.nameY - 667.44) < 1);
+    assert.ok(Math.abs(player.teamNameY - 731.7) < 1);
+    assert.ok(Math.abs(player.killsY - 795.96) < 1);
+  }
+
+  for (const name of [
+    'freitas-matchresult-live-table.jpg',
+    'freitas-matchresult-postdrop-p1.png',
+    'freitas-matchresult-postdrop-p2.png',
+    'freitas-matchresult-mvp.jpg',
+  ]) {
+    const asset = await readFile(new URL(`../../artifacts/xtreino/public/assets/${name}`, import.meta.url));
+    assert.ok(asset.byteLength > 100_000, `${name} should contain the supplied artwork`);
+  }
+});
+
+test('renders team standings, transparent post-drop pages, and MVP data into the supplied artwork', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCreateImageBitmap = globalThis.createImageBitmap;
+  const originalDocument = globalThis.document;
+  const drawCalls = { text: [], images: [] };
+  const contextStack = [];
+  const context = {
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    save() {
+      contextStack.push({
+        font: this.font,
+        fillStyle: this.fillStyle,
+        textAlign: this.textAlign,
+        textBaseline: this.textBaseline,
+      });
+    },
+    restore() {
+      Object.assign(this, contextStack.pop() || {});
+    },
+    drawImage(...args) { drawCalls.images.push(args); },
+    measureText(value) {
+      const fontSize = Number(this.font.match(/(\d+)px/)?.[1]) || 16;
+      return { width: String(value).length * fontSize * 0.55 };
+    },
+    fillText(value, x, y, maxWidth) {
+      drawCalls.text.push({
+        value: String(value),
+        x,
+        y,
+        maxWidth,
+        font: this.font,
+        textAlign: this.textAlign,
+        textBaseline: this.textBaseline,
+      });
+    },
+  };
+  globalThis.fetch = async () => ({ ok: true, blob: async () => new Blob(['template']) });
+  globalThis.createImageBitmap = async () => ({ width: 1920, height: 1080, close() {} });
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => context,
+      toBlob(callback, type) { callback(new Blob(['rendered'], { type })); },
+    }),
+    fonts: { load: async () => [] },
+  };
+
+  try {
+    const standings = Array.from({ length: 15 }, (_, index) => ({
+      rank: index + 1,
+      teamName: `EQUIPE ${index + 1}`,
+      wins: index === 0 ? 1 : 0,
+      kills: index + 2,
+      points: 30 - index,
+    }));
+    const logos = new Map(standings.map(team => [
+      team.teamName,
+      { width: 100, height: 100 },
+    ]));
+    const organizationLogo = { width: 100, height: 100 };
+    logos.set('EQUIPE 15', organizationLogo);
+    const live = await renderMatchResultLiveTable(standings, logos);
+    assert.equal(live.type, 'image/jpeg');
+    assert.equal(drawCalls.text.filter(item => /^EQUIPE \d+$/.test(item.value)).length, 15);
+    const liveRowLabels = drawCalls.text.filter(item =>
+      /^EQUIPE \d+$/.test(item.value) || /^\d+$/.test(item.value));
+    assert.equal(liveRowLabels.length, 60);
+    assert.ok(liveRowLabels.every(item => item.textAlign === 'center'));
+    assert.ok(liveRowLabels.every(item => item.textBaseline === 'middle'));
+    const liveLayout = getMatchResultArtworkLayout('liveTable', 1920, 1080);
+    for (let rowIndex = 0; rowIndex < 15; rowIndex += 1) {
+      const rowLabels = liveRowLabels.slice(rowIndex * 4, rowIndex * 4 + 4);
+      const expectedY = liveLayout.rowStartY + liveLayout.rowPitch * rowIndex + liveLayout.rowTextOffsetY;
+      assert.ok(rowLabels.every(item => Math.abs(item.y - expectedY) < 0.1));
+    }
+    assert.ok(drawCalls.text.some(item => item.value === 'EQUIPE 15'));
+    assert.ok(drawCalls.text.some(item => item.value === '30'));
+
+    drawCalls.text = [];
+    drawCalls.images = [];
+    const [page1, page2] = await renderMatchResultPostDropPair(standings, logos);
+    assert.equal(page1.type, 'image/png');
+    assert.equal(page2.type, 'image/png');
+    assert.ok(drawCalls.text.some(item => item.value === 'EQUIPE 1'));
+    assert.ok(drawCalls.text.some(item => item.value === '30 PONTOS'));
+    assert.ok(drawCalls.text.some(item => item.value === '16 PONTOS'));
+    const p1Layout = getMatchResultArtworkLayout('postDropP1', 1920, 1080);
+    const p2Layout = getMatchResultArtworkLayout('postDropP2', 1920, 1080);
+    const pointLabels = drawCalls.text.filter(item => /^\d+ PONTOS$/.test(item.value));
+    assert.equal(pointLabels.length, 15);
+    assert.ok(pointLabels.every(item => item.textAlign === 'center'));
+    assert.ok(pointLabels.every(item => item.textBaseline === 'middle'));
+    assert.ok(pointLabels.every(item => item.font.includes('18px')));
+    const teamNameLabels = drawCalls.text.filter(item => /^EQUIPE \d+$/.test(item.value));
+    assert.equal(teamNameLabels.length, 15);
+    assert.equal(new Set(teamNameLabels.map(item => item.font)).size, 1);
+    assert.ok(teamNameLabels.every(item => item.font.includes('16px')));
+    assert.ok(teamNameLabels.every(item => item.textBaseline === 'middle'));
+    for (const [index, teamNameLabel] of teamNameLabels.entries()) {
+      const isP1 = index < p1Layout.count;
+      const layout = isP1 ? p1Layout : p2Layout;
+      const teamIndex = isP1 ? index : index - p1Layout.count;
+      assert.ok(Math.abs(teamNameLabel.x - layout.teamNameXCenters[teamIndex]) < 0.1);
+      assert.ok(Math.abs(teamNameLabel.y - layout.teamNameCenterY) < 0.1);
+    }
+    for (const [index, pointLabel] of pointLabels.entries()) {
+      const expectedCenterX = index < p1Layout.count
+        ? p1Layout.pointsXCenters[index]
+        : p2Layout.pointsXCenters[index - p1Layout.count];
+      const expectedCenterY = index < p1Layout.count
+        ? p1Layout.pointsCenterY
+        : p2Layout.pointsCenterY;
+      assert.ok(Math.abs(pointLabel.x - expectedCenterX) < 0.1);
+      assert.ok(Math.abs(pointLabel.y - expectedCenterY) < 0.1);
+    }
+    const postDropLogos = drawCalls.images.filter(call => call.length === 5);
+    assert.equal(postDropLogos.length, 15);
+    for (const [index, logo] of postDropLogos.entries()) {
+      const layout = index < p1Layout.count ? p1Layout : p2Layout;
+      const expectedCenterX = index < p1Layout.count
+        ? p1Layout.xCenters[index]
+        : p2Layout.xCenters[index - p1Layout.count];
+      const expectedCenterY = index < p1Layout.count
+        ? p1Layout.logoCenterY
+        : p2Layout.logoCenterY;
+      assert.ok(Math.abs(logo[1] + logo[3] / 2 - expectedCenterX - layout.logoShiftX) < 0.1);
+      assert.ok(Math.abs(logo[2] + logo[4] / 2 - expectedCenterY) < 0.1);
+      const logoScale = layout.teamLogoScale;
+      assert.ok(logo[3] <= layout.logoMaxWidth * logoScale);
+      assert.ok(logo[4] <= layout.logoMaxHeight * logoScale);
+    }
+    assert.ok(postDropLogos[p1Layout.count][4] > postDropLogos[0][4]);
+    assert.ok(Math.abs(postDropLogos[0][3] - p1Layout.logoMaxWidth * p1Layout.teamLogoScale) < 0.1);
+    assert.ok(Math.abs(postDropLogos[14][3] - p2Layout.logoMaxWidth * p2Layout.teamLogoScale) < 0.1);
+
+    drawCalls.text = [];
+    const mvp = await renderMatchResultMvp([
+      { name: 'PLAYER A', teamName: 'EQUIPE 1', kills: 12 },
+      { name: 'PLAYER B', teamName: 'EQUIPE 2', kills: 9 },
+      { name: 'PLAYER C', teamName: 'EQUIPE 3', kills: 7 },
+    ]);
+    assert.equal(mvp.type, 'image/jpeg');
+    assert.ok(drawCalls.text.some(item => item.value === 'PLAYER A'));
+    assert.ok(drawCalls.text.some(item => item.value === 'EQUIPE 1'));
+    assert.ok(drawCalls.text.some(item => item.value === '12 ABATES'));
+    const firstPlayerText = drawCalls.text.filter(item =>
+      ['PLAYER A', 'EQUIPE 1', '12 ABATES'].includes(item.value));
+    assert.equal(firstPlayerText.length, 3);
+    assert.equal(new Set(firstPlayerText.map(item => item.x)).size, 1);
+    const firstPlayerLayout = getMatchResultArtworkLayout('mvp', 1920, 1080).players[0];
+    assert.equal(firstPlayerText[0].x, firstPlayerLayout.textCenterX);
+    assert.deepEqual(firstPlayerText.map(item => item.y), [
+      firstPlayerLayout.nameY,
+      firstPlayerLayout.teamNameY,
+      firstPlayerLayout.killsY,
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.createImageBitmap = originalCreateImageBitmap;
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
+});
+
+test('shows all requested automatic MatchResult artwork exports', async () => {
+  const source = await readFile(
+    new URL('../../artifacts/xtreino/public/js/admin-freefire-matchresult-view.mjs', import.meta.url),
+    'utf8',
+  );
+  const scoringSource = await readFile(
+    new URL('../../artifacts/xtreino/public/js/admin-freefire-scoring.mjs', import.meta.url),
+    'utf8',
+  );
+  const artworkSource = await readFile(
+    new URL('../../artifacts/xtreino/public/js/freefire-matchresult-art-exports.mjs', import.meta.url),
+    'utf8',
+  );
+  const adminSource = await readFile(
+    new URL('../../artifacts/xtreino/public/admin.js', import.meta.url),
+    'utf8',
+  );
+  const adminHtml = await readFile(
+    new URL('../../artifacts/xtreino/public/admin.html', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /ARTES STREAM MODO LIGA/);
+  assert.doesNotMatch(source, /ARTES TREINO FREITAS/);
+  assert.match(source, /data-export-live/);
+  assert.match(source, /data-export-postdrop/);
+  assert.match(source, /data-export-mvp/);
+  assert.match(source, /P1 \(posições 1–8\) e P2 \(9–15\)/);
+  assert.match(scoringSource, /onExportLiveTable:[\s\S]*?exportMatchResultLiveTableJpeg/);
+  assert.match(scoringSource, /onExportPostDrop: dropIndex =>[\s\S]*?exportMatchResultPostDropImages\(dropIndex\)/);
+  assert.match(scoringSource, /onExportMvp:[\s\S]*?exportMatchResultMvpJpeg/);
+  assert.match(scoringSource, /freefire-matchresult-art-exports\.mjs\?v=freitas-matchresult-art-exports-28/);
+  assert.match(artworkSource, /freitas-matchresult-mvp\.jpg\?v=matchresult-mvp-rows-2/);
+  assert.match(artworkSource, /freitas-matchresult-postdrop-p1\.png\?v=postdrop-stream-fields-2/);
+  assert.match(artworkSource, /freitas-matchresult-postdrop-p2\.png\?v=postdrop-stream-fields-2/);
+  assert.match(adminSource, /admin-freefire-scoring\.mjs\?v=matchresult-freitas-art-exports-28/);
+  assert.match(adminHtml, /admin\.js\?v=matchresult-freitas-art-exports-28/);
+  assert.match(source, /A faixa amarela mostra o nome do time; a cinza mostra “X PONTOS”/);
+});
+
+test('renders an independent post-drop button for each selected drop', () => {
+  const listeners = new Map();
+  const onPostDropExport = [];
+  const container = {
+    innerHTML: '',
+    addEventListener(type, listener) { listeners.set(type, listener); },
+    removeEventListener(type) { listeners.delete(type); },
+    contains() { return true; },
+    replaceChildren() { this.innerHTML = ''; },
+  };
+  const originalElement = globalThis.Element;
+  globalThis.Element = class FakeElement {
+    constructor() {
+      this.disabled = false;
+      this.dataset = { exportPostdrop: '1' };
+    }
+    closest() { return this; }
+    hasAttribute(name) { return name === 'data-export-postdrop'; }
+  };
+
+  try {
+    const view = createMatchResultView(container, {
+      onExportPostDrop: index => onPostDropExport.push(index),
+    });
+    view.render({
+      eventType: 'modo-liga',
+      dropCount: 2,
+      drops: [
+        { index: 0, fileName: 'queda-1.log', teams: [], errors: [], warnings: [] },
+        { index: 1, fileName: '', teams: [], errors: [], warnings: [] },
+      ],
+      postDropExports: [
+        { index: 0, available: true },
+        { index: 1, available: false },
+      ],
+      showFreitasArtworks: true,
+      canExportFreitasArtworks: false,
+      canExportMvpArtwork: false,
+      rosterDraft: [],
+      standings: [],
+    });
+
+    const buttons = container.innerHTML.match(/<button[^>]*data-export-postdrop="\d+"[^>]*>[^<]*<\/button>/g) || [];
+    assert.equal(buttons.length, 2);
+    assert.match(buttons[0], /Exportar pós-queda P1 e P2 \(Queda 1\)/);
+    assert.doesNotMatch(buttons[0], /\sdisabled(?:\s|>)/);
+    assert.match(buttons[1], /Exportar pós-queda P1 e P2 \(Queda 2\)/);
+    assert.match(buttons[1], /\sdisabled(?:\s|>)/);
+    listeners.get('click')({ target: new globalThis.Element() });
+    assert.deepEqual(onPostDropExport, [1]);
+    view.destroy();
+  } finally {
+    if (originalElement === undefined) delete globalThis.Element;
+    else globalThis.Element = originalElement;
+  }
 });

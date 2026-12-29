@@ -1,4 +1,4 @@
-import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-modo-liga-01-02-2';
+import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-freitas-art-exports-17';
 import {
   MATCHRESULT_EVENT_TYPES,
   MAX_MATCHRESULT_FILE_BYTES,
@@ -33,6 +33,12 @@ import {
   syncGeneralRankingLogoToTeam,
   upsertGeneralRankingSession,
 } from './freefire-general-ranking-store.mjs?v=ranking-identity-picker-2';
+import {
+  aggregateMatchResultMvpPlayers,
+  renderMatchResultLiveTable,
+  renderMatchResultMvp,
+  renderMatchResultPostDropPair,
+} from './freefire-matchresult-art-exports.mjs?v=freitas-matchresult-art-exports-28';
 
 const EVENTS = [
   ['TREINO FREITAS', 'treino'],
@@ -641,6 +647,24 @@ function matchResultDropView(drop) {
   };
 }
 
+export function calculateMatchResultSingleDropStandings(drop, roster) {
+  if (!drop?.parsed || !Array.isArray(roster) || roster.length !== 15 ||
+      roster.some(team => !team?.teamName?.trim()) ||
+      (Array.isArray(drop.parsed.errors) && drop.parsed.errors.length)) {
+    return [];
+  }
+
+  const mapped = mapMatchResultTeamsToRoster(drop.parsed, roster);
+  if (!mapped.teams.length || mapped.errors.length ||
+      mapped.teams.some(team => team.errors?.length)) return [];
+  const standings = calculateMatchResultStandings([
+    { ...drop, parsed: { ...drop.parsed, teams: mapped.teams } },
+  ], 1, roster);
+  return standings
+    .sort((left, right) => right.points - left.points || left.rank - right.rank)
+    .map((team, index) => ({ ...team, rank: index + 1 }));
+}
+
 function matchResultViewState() {
   const drops = matchResultState.drops.slice(0, matchResultState.dropCount);
   const mappedDrops = matchResultState.drops.map(drop => {
@@ -693,6 +717,19 @@ function matchResultViewState() {
         ? `A lista tem ${rosterTextValidation.lineCount} linhas. Use exatamente 15 equipes.`
         : 'Preencha os 15 nomes; os slots aparecem automaticamente ao colar a lista.'
       : '');
+  const postDropExports = drops.map((drop, index) => {
+    const mappedDrop = mappedDrops[index]?.parsed;
+    return {
+      index,
+      available: matchResultState.eventType === 'modo-liga' &&
+        !rosterIssue && !matchResultState.rosterDirty &&
+        Boolean(drop.parsed) &&
+        !(drop.parsed.errors || []).length &&
+        Boolean(mappedDrop?.teams?.length) &&
+        !mappedDrop?.teams?.some(team => team.errors?.length) &&
+        !(mappedDrop?.errors || []).length,
+    };
+  });
   const issues = rosterIssue || matchResultState.rosterDirty
     ? [rosterIssue || 'Termine de editar a lista para atualizar os slots automaticamente.']
     : getMatchResultSetIssues(mappedDrops, matchResultState.dropCount);
@@ -720,6 +757,16 @@ function matchResultViewState() {
     !rosterIssue && !matchResultState.rosterDirty &&
     issues.length === 0 && allReviewed && specLogosReady && standings.length === 15 &&
     Boolean(matchResultState.eventDate);
+  const showFreitasArtworks = matchResultState.eventType === 'modo-liga';
+  const canExportFreitasArtworks = showFreitasArtworks &&
+    !rosterIssue && !matchResultState.rosterDirty &&
+    issues.length === 0 && allReviewed && standings.length === 15;
+  const mvpPlayers = aggregateMatchResultMvpPlayers(
+    matchResultState.drops,
+    matchResultState.dropCount,
+    matchResultState.roster,
+  );
+  const canExportMvpArtwork = canExportFreitasArtworks && mvpPlayers.length >= 3;
   let summary = matchResultState.exportMessage || '';
   if (!summary) {
     if (rosterIssue) summary = rosterIssue;
@@ -780,6 +827,16 @@ function matchResultViewState() {
     },
     canExport,
     canExportTop3,
+    showFreitasArtworks,
+    canExportFreitasArtworks,
+    canExportMvpArtwork,
+    postDropExports,
+    mvpPlayers,
+    artworkSummary: canExportFreitasArtworks
+      ? canExportMvpArtwork
+        ? 'A tabela live e o MVP usam os logs revisados; cada pós-queda usa somente o log da queda escolhida.'
+        : 'Pós-queda libera por queda após a leitura do log. O MVP precisa de 3 jogadores com ID e abates nos logs revisados.'
+      : 'Cada pós-queda libera individualmente após a leitura do respectivo log; tabela live e MVP aguardam a revisão das quedas.',
     summary,
   };
 }
@@ -1523,6 +1580,73 @@ async function loadLogoBlobsThroughApi(urls) {
 async function loadLeaderboardLogoBitmap(url, blob = null) {
   // A classificação deve reproduzir a logo do slot oficial sem remover fundo ou recortar pixels.
   return loadLogoBitmap(url, blob);
+}
+
+async function loadMatchResultArtworkLogoBitmaps(standings) {
+  const organizationLogo = await loadLeaderboardLogoBitmap(ORGANIZATION_LOGO_URL);
+  const catalog = getModoLigaLogoCatalogForRoster(matchResultState.roster);
+  const sources = new Map();
+  const teamSourceKeys = new Map();
+  const sourceTeams = new Map();
+
+  for (const team of Array.isArray(standings) ? standings : []) {
+    const customLogo = team.logoAsset || catalog.get(matchResultTeamKey(team.teamName));
+    const sourceKey = !customLogo
+      ? 'organization'
+      : customLogo.source === 'spec'
+        ? `spec:${customLogo.code}`
+        : customLogo.storagePath || customLogo.logoUrl || `team:${matchResultTeamKey(team.teamName)}`;
+    teamSourceKeys.set(team.teamName, sourceKey);
+    if (sourceKey !== 'organization') {
+      sources.set(sourceKey, customLogo);
+      if (!sourceTeams.has(sourceKey)) sourceTeams.set(sourceKey, []);
+      sourceTeams.get(sourceKey).push(team.teamName);
+    }
+  }
+
+  let proxiedLogoBlobs = new Map();
+  if (isReplitPreviewOrigin()) {
+    const urls = [...new Set([...sources.values()]
+      .filter(logo => !logo.blob && logo.logoUrl &&
+        isFirebaseStorageLogoUrl(new URL(logo.logoUrl, window.location.origin)))
+      .map(logo => logo.logoUrl))];
+    if (urls.length) {
+      try {
+        proxiedLogoBlobs = await loadLogoBlobsThroughApi(urls);
+      } catch { /* Each logo below can still try its normal direct/proxy path. */ }
+    }
+  }
+
+  const logoBitmaps = new Map([['organization', organizationLogo]]);
+  const missingNames = [];
+  const loaded = await Promise.all([...sources].map(async ([key, logo]) => {
+    try {
+      const blob = logo.blob || proxiedLogoBlobs.get(logo.logoUrl) || null;
+      const bitmap = await loadLeaderboardLogoBitmap(
+        logo.logoUrl || ORGANIZATION_LOGO_URL,
+        blob,
+      );
+      return [key, bitmap];
+    } catch {
+      missingNames.push(...(sourceTeams.get(key) || []));
+      return [key, organizationLogo];
+    }
+  }));
+  for (const [key, bitmap] of loaded) logoBitmaps.set(key, bitmap);
+
+  const byTeamName = new Map();
+  for (const [teamName, sourceKey] of teamSourceKeys) {
+    byTeamName.set(teamName, logoBitmaps.get(sourceKey) || organizationLogo);
+  }
+  return {
+    byTeamName,
+    bitmaps: [...new Set(logoBitmaps.values())],
+    missingNames: [...new Set(missingNames)],
+  };
+}
+
+function closeMatchResultArtworkLogoBitmaps(logoData) {
+  for (const bitmap of logoData?.bitmaps || []) bitmap.close?.();
 }
 
 function triggerBlobDownload(blob, filename) {
@@ -2314,6 +2438,71 @@ async function exportModoLigaTop3Jpeg() {
     bitmap.close?.();
     render();
   }
+}
+
+async function exportMatchResultLiveTableJpeg() {
+  const data = matchResultViewState();
+  if (!data.canExportFreitasArtworks) return;
+  let logoData = null;
+  try {
+    logoData = await loadMatchResultArtworkLogoBitmaps(data.standings);
+    const blob = await renderMatchResultLiveTable(data.standings, logoData.byTeamName);
+    triggerBlobDownload(blob, `freitas-${matchResultState.eventType}-tabela-live.jpg`);
+    const fallbackNote = logoData.missingNames.length
+      ? ` ${logoData.missingNames.length} logo(s) não carregaram e foram substituídas pela Freitas.`
+      : '';
+    matchResultState.exportMessage = `Tabela formato live exportada com os dados dos ${matchResultState.dropCount} logs revisados.${fallbackNote}`;
+  } finally {
+    closeMatchResultArtworkLogoBitmaps(logoData);
+    render();
+  }
+}
+
+async function exportMatchResultPostDropImages(dropIndex) {
+  const data = matchResultViewState();
+  const dropExport = data.postDropExports.find(item => item.index === dropIndex);
+  if (!dropExport?.available) return;
+  const sourceDrop = matchResultState.drops[dropIndex];
+  const dropStandings = calculateMatchResultSingleDropStandings(
+    sourceDrop,
+    matchResultState.roster,
+  );
+  if (!dropStandings.length) return;
+  const dropStandingsWithLogos = applyMatchResultStandingsLogos(
+    dropStandings,
+    data.rosterDraft,
+    data.organizationLogoUrl,
+  );
+  let logoData = null;
+  try {
+    logoData = await loadMatchResultArtworkLogoBitmaps(dropStandingsWithLogos);
+    const [page1, page2] = await renderMatchResultPostDropPair(
+      dropStandingsWithLogos,
+      logoData.byTeamName,
+    );
+    const prefix = `freitas-${matchResultState.eventType}-pos-queda`;
+    const dropNumber = dropIndex + 1;
+    triggerBlobDownload(page1, `${prefix}-queda-${dropNumber}-p1.png`);
+    triggerBlobDownload(page2, `${prefix}-queda-${dropNumber}-p2.png`);
+    const fallbackNote = logoData.missingNames.length
+      ? ` ${logoData.missingNames.length} logo(s) não carregaram e foram substituídas pela Freitas.`
+      : '';
+    matchResultState.exportMessage =
+      `Pós-queda P1 e P2 da Queda ${dropNumber} exportados em ordem de pontos daquela queda.${fallbackNote}`;
+  } finally {
+    closeMatchResultArtworkLogoBitmaps(logoData);
+    render();
+  }
+}
+
+async function exportMatchResultMvpJpeg() {
+  const data = matchResultViewState();
+  if (!data.canExportMvpArtwork) return;
+  const blob = await renderMatchResultMvp(data.mvpPlayers.slice(0, 3));
+  triggerBlobDownload(blob, `freitas-${matchResultState.eventType}-mvp.jpg`);
+  matchResultState.exportMessage =
+    `Banner MVP exportado com os três jogadores que somaram mais abates nos logs revisados.`;
+  render();
 }
 
 async function loadTemplate() {
@@ -4025,6 +4214,24 @@ function build(root) {
     onExportTop3: () => {
       exportModoLigaTop3Jpeg().catch(error => {
         matchResultState.exportMessage = error.message || 'Falha ao exportar o banner Top 3.';
+        render();
+      });
+    },
+    onExportLiveTable: () => {
+      exportMatchResultLiveTableJpeg().catch(error => {
+        matchResultState.exportMessage = error.message || 'Falha ao exportar a tabela formato live.';
+        render();
+      });
+    },
+    onExportPostDrop: dropIndex => {
+      exportMatchResultPostDropImages(dropIndex).catch(error => {
+        matchResultState.exportMessage = error.message || 'Falha ao exportar as imagens pós-queda.';
+        render();
+      });
+    },
+    onExportMvp: () => {
+      exportMatchResultMvpJpeg().catch(error => {
+        matchResultState.exportMessage = error.message || 'Falha ao exportar o banner MVP.';
         render();
       });
     },

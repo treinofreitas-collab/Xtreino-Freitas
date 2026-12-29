@@ -90,6 +90,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link rel="stylesheet" href="styles.css?v=association-mobile-plans-modal-20261218-2">
     <link rel="stylesheet" href="mobile-optimizations.css?v=store-theme-2">
+    <link rel="stylesheet" href="mobile-sidebar.css?v=mobile-side-menu-2">
 </head>
 <body class="bg-white text-black enterprise-bg">
     <!-- Loading Screen — inline CSS only, sem depender do Tailwind -->
@@ -168,10 +169,51 @@
                         <img id="profileAvatarImageMobile" src="" alt="Foto de perfil" class="absolute inset-0 w-full h-full object-cover hidden">
                         <div id="profileAvatarInitialsMobile" class="w-full h-full flex items-center justify-center text-white font-bold text-xs">U</div>
                     </button>
+                    <button type="button" id="mobileMenuToggle" class="mobile-menu-toggle md:hidden"
+                        aria-label="Abrir menu" aria-expanded="false" aria-controls="mobileSideMenu">
+                        <i class="fas fa-bars" aria-hidden="true"></i>
+                    </button>
                 </div>
             </div>
         </nav>
     </header>
+
+    <button type="button" id="mobileDrawerBackdrop" class="mobile-drawer-backdrop"
+        aria-label="Fechar menu" tabindex="-1"></button>
+    <aside id="mobileSideMenu" class="mobile-side-drawer" role="dialog" aria-modal="true"
+        aria-labelledby="mobileDrawerTitle" aria-hidden="true" inert>
+        <div class="mobile-drawer-header">
+            <div class="mobile-drawer-brand">
+                <img src="assets/images/Logo - Xtreino Freitas.png" alt="">
+                <div><span>PLATAFORMA FREITAS</span><h2 id="mobileDrawerTitle">Navegação</h2></div>
+            </div>
+            <button type="button" id="mobileDrawerClose" class="mobile-drawer-close" aria-label="Fechar menu">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+        <nav class="mobile-drawer-links" aria-label="Navegação principal">
+            <button type="button" class="mobile-drawer-link is-active" data-mobile-drawer-tab="eventos" aria-current="page">
+                <i class="fas fa-khanda" aria-hidden="true"></i><span class="mobile-drawer-event-label"><strong>EVENTOS:&nbsp;</strong><small>CAMPEONATOS, TREINOS E DIÁRIOS</small></span>
+            </button>
+            <button type="button" class="mobile-drawer-link" data-mobile-drawer-tab="loja">
+                <i class="fas fa-store" aria-hidden="true"></i><span>LOJA</span>
+            </button>
+            <a class="mobile-drawer-link" href="mercado-da-bala/">
+                <i class="fas fa-crosshairs" aria-hidden="true"></i><span>MERCADO DA BALA</span>
+            </a>
+            <a class="mobile-drawer-link" href="ranking.html">
+                <i class="fas fa-trophy" aria-hidden="true"></i><span>RANKING GERAL</span>
+            </a>
+            <button type="button" class="mobile-drawer-link" data-mobile-drawer-tab="sobre">
+                <i class="fas fa-circle-info" aria-hidden="true"></i><span>SOBRE NÓS</span>
+            </button>
+            <button type="button" class="mobile-drawer-link" data-mobile-drawer-tab="contato">
+                <i class="fas fa-envelope" aria-hidden="true"></i><span>CONTATO</span>
+            </button>
+        </nav>
+        <p class="mobile-drawer-footer">PLATAFORMA FREITAS · FREE FIRE</p>
+    </aside>
+    <script type="module" src="js/mobile-sidebar.js?v=mobile-sidebar-1"></script>
 
     <!-- ====== PAINEL: HOME ====== -->
     <div class="main-tab-panel tab-active" id="panel-home">
@@ -1577,6 +1619,15 @@
         // Mobile bottom nav
         document.querySelectorAll('.mobile-nav-btn').forEach(function(b) {
             b.classList.toggle('active', b.dataset.tab === tabId);
+        });
+
+        // Mobile side menu — events is the mobile shortcut for the home panel.
+        var mobileDrawerTab = tabId === 'home' ? 'eventos' : tabId;
+        document.querySelectorAll('.mobile-drawer-link[data-mobile-drawer-tab]').forEach(function(b) {
+            var isActive = b.dataset.mobileDrawerTab === mobileDrawerTab;
+            b.classList.toggle('is-active', isActive);
+            if (isActive) b.setAttribute('aria-current', 'page');
+            else b.removeAttribute('aria-current');
         });
 
         // Loja: recarregar produtos sempre que entrar na aba (garante imagens no desktop)

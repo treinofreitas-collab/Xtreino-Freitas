@@ -95,6 +95,10 @@ const STYLES = `
 .mr-view .mr-summary{margin:.7rem 0 0;padding:.7rem .75rem;border-left:3px solid #78afa0;background:#f1f7f1;color:#63756c;font-size:.68rem;line-height:1.45}
 .mr-view .mr-export{width:100%;margin-top:.8rem;padding:.75rem .85rem;border:0;border-radius:9px;background:#087f78;color:#fff;font-weight:800;font-size:.77rem;cursor:pointer;transition:transform .15s,background .15s}
 .mr-view .mr-export:not(:disabled):hover{background:#066a64;transform:translateY(-1px)}.mr-view .mr-export:disabled{background:#b8c7bf;color:#eef3ef;cursor:not-allowed}
+.mr-view .mr-artwork-exports{margin-top:1rem;padding-top:.9rem;border-top:1px solid #e1e9e2}
+.mr-view .mr-export-art{margin-top:.45rem;background:#e8f3ed;color:#226b60;border:1px solid #cfe2d8}
+.mr-view .mr-export-art:not(:disabled):hover{background:#d9eee3;border-color:#a9d2bf}
+.mr-view .mr-export-art:disabled{background:#edf1ed;color:#95a29b;border:1px solid #e0e7e0}
 .mr-view .mr-export-note{margin:.45rem 0 0;color:#85938b;font-size:.63rem;line-height:1.4}
 @media(max-width:1020px){.mr-view .mr-layout{grid-template-columns:minmax(0,1fr) 330px}}
 @media(max-width:780px){.mr-view .mr-hero{align-items:flex-start;flex-direction:column}.mr-view .mr-proof{max-width:none}.mr-view .mr-layout{grid-template-columns:1fr}.mr-view .mr-standings{position:static}.mr-view .mr-table-scroll{max-height:430px}.mr-view .mr-config-mode-liga{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -142,7 +146,7 @@ export function createMatchResultView(container, handlers = {}) {
   };
   const onClick = (event) => {
     const target = event.target instanceof Element
-      ? event.target.closest("[data-clear-drop], [data-export], [data-export-top3], [data-roster-logo-reset], [data-import-purchase-logos]")
+      ? event.target.closest("[data-clear-drop], [data-export], [data-export-top3], [data-export-live], [data-export-postdrop], [data-export-mvp], [data-roster-logo-reset], [data-import-purchase-logos]")
       : null;
     if (!target || !container.contains(target)) return;
     if (target.hasAttribute("data-clear-drop")) call(handlers, "onClearDrop", Number(target.dataset.clearDrop));
@@ -153,6 +157,11 @@ export function createMatchResultView(container, handlers = {}) {
       if (!target.disabled) call(handlers, "onImportPurchaseLogos");
     }
     else if (!target.disabled && target.hasAttribute("data-export-top3")) call(handlers, "onExportTop3");
+    else if (!target.disabled && target.hasAttribute("data-export-live")) call(handlers, "onExportLiveTable");
+    else if (!target.disabled && target.hasAttribute("data-export-postdrop")) {
+      call(handlers, "onExportPostDrop", Number(target.dataset.exportPostdrop));
+    }
+    else if (!target.disabled && target.hasAttribute("data-export-mvp")) call(handlers, "onExportMvp");
     else if (!target.disabled && target.hasAttribute("data-export")) call(handlers, "onExport");
   };
   const onDragOver = (event) => {
@@ -256,6 +265,12 @@ export function createMatchResultView(container, handlers = {}) {
         </div>
       </article>`;
     }).join("");
+    const postDropButtons = Array.from({ length: dropCount }, (_, index) => {
+      const dropExport = Array.isArray(state.postDropExports)
+        ? state.postDropExports.find(item => Number(item?.index) === index)
+        : null;
+      return `<button type="button" class="mr-export mr-export-art" data-export-postdrop="${index}" ${dropExport?.available ? "" : "disabled"}>Exportar pós-queda P1 e P2 (Queda ${index + 1})</button>`;
+    }).join("");
     const templateBlock = eventType !== "modo-liga" ? `<section class="mr-panel">
       <div class="mr-head"><div class="mr-step">04</div><div><h2>Modelo da tabela</h2><p>Envie o template em branco para compor o resultado final.</p></div></div>
       <div class="mr-template"><div class="mr-template-copy"><span class="mr-kicker">TEMPLATE · <span class="mr-template-missing">PENDENTE</span></span><span class="mr-template-name">${esc(template.name || "Modelo próprio aguardando envio")}</span><span class="mr-template-hint">A arte será configurada quando você enviar o modelo visual deste evento. A exportação fica bloqueada até essa etapa.</span></div></div>
@@ -309,6 +324,14 @@ export function createMatchResultView(container, handlers = {}) {
         <p class="mr-export-note" data-export-note aria-live="polite">${state.canExport ? "Apuração pronta para gerar a imagem final." : esc(state.summary || "Confirme os logs e verifique o modelo exigido para este evento antes de exportar.")}</p>
         ${eventType === "modo-liga" ? `<button type="button" class="mr-export mr-export-top3" data-export-top3 ${state.canExportTop3 ? "" : "disabled"}>Exportar banner Top 3</button>
         <p class="mr-export-note" data-export-top3-note aria-live="polite">${state.canExportTop3 ? "Mostra as logos dos três primeiros, respeitando a prioridade configurada; sem uma logo disponível, aparece o ponto de interrogação." : esc(state.summary || "Confirme os logs antes de exportar o banner Top 3.")}</p>` : ""}
+        ${state.showFreitasArtworks ? `<section class="mr-artwork-exports" aria-label="Artes adicionais do Stream Modo Liga">
+          <span class="mr-kicker">ARTES STREAM MODO LIGA</span>
+          <button type="button" class="mr-export mr-export-art" data-export-live ${state.canExportFreitasArtworks ? "" : "disabled"}>Exportar tabela formato live</button>
+          ${postDropButtons}
+          <button type="button" class="mr-export mr-export-art" data-export-mvp ${state.canExportMvpArtwork ? "" : "disabled"}>Exportar banner MVP</button>
+          <p class="mr-export-note" data-artwork-export-note aria-live="polite">${esc(state.artworkSummary || "Confirme todos os logs selecionados para preencher as artes automaticamente.")}</p>
+          <p class="mr-export-note">Cada botão pós-queda baixa P1 (posições 1–8) e P2 (9–15) daquela queda, ordenados pelos pontos totais. A faixa amarela mostra o nome do time; a cinza mostra “X PONTOS”.</p>
+        </section>` : ""}
       </aside></div></div>`;
     if (focusSelector) {
       const nextFocus = container.querySelector(focusSelector);

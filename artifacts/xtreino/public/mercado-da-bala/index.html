@@ -7,7 +7,9 @@
   <meta name="description" content="Mercado da Bala — encontre jogadores e oportunidades competitivas no Free Fire.">
   <title>Mercado da Bala | Plataforma Freitas</title>
   <link rel="icon" type="image/png" href="../assets/images/Logo - Xtreino Freitas.png">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
   <link rel="stylesheet" href="./mercado.css">
+  <link rel="stylesheet" href="../mobile-sidebar.css?v=mobile-side-menu-2">
     <script>
       var _marketFirebaseKey = ["AIzaSyBzD0iWNI", "fZwuzWN-Xhjbg2", "2OfCHv1Qwjo"].join("");
       window.FIREBASE_CONFIG = {
@@ -35,9 +37,36 @@
         <div class="mb-top-actions">
           <span id="sessionLabel" class="mb-user">Navegação pública</span>
           <button id="signInButton" class="mb-button yellow small" type="button">Entrar para anunciar</button>
+          <button type="button" id="mobileMenuToggle" class="mobile-menu-toggle md:hidden"
+            aria-label="Abrir menu" aria-expanded="false" aria-controls="mobileSideMenu">
+            <i class="fas fa-bars" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
     </header>
+    <button type="button" id="mobileDrawerBackdrop" class="mobile-drawer-backdrop"
+      aria-label="Fechar menu" tabindex="-1"></button>
+    <aside id="mobileSideMenu" class="mobile-side-drawer" role="dialog" aria-modal="true"
+      aria-labelledby="mobileDrawerTitle" aria-hidden="true" inert>
+      <div class="mobile-drawer-header">
+        <div class="mobile-drawer-brand">
+          <img src="../assets/images/Logo - Xtreino Freitas.png" alt="">
+          <div><span>PLATAFORMA FREITAS</span><h2 id="mobileDrawerTitle">Navegação</h2></div>
+        </div>
+        <button type="button" id="mobileDrawerClose" class="mobile-drawer-close" aria-label="Fechar menu">
+          <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+      </div>
+      <nav class="mobile-drawer-links" aria-label="Navegação principal">
+        <a class="mobile-drawer-link" href="../index.html?tab=eventos"><i class="fas fa-khanda" aria-hidden="true"></i><span class="mobile-drawer-event-label"><strong>EVENTOS:&nbsp;</strong><small>CAMPEONATOS, TREINOS E DIÁRIOS</small></span></a>
+        <a class="mobile-drawer-link" href="../index.html?tab=loja"><i class="fas fa-store" aria-hidden="true"></i><span>LOJA</span></a>
+        <a class="mobile-drawer-link is-active" href="./" aria-current="page"><i class="fas fa-crosshairs" aria-hidden="true"></i><span>MERCADO DA BALA</span></a>
+        <a class="mobile-drawer-link" href="../ranking.html"><i class="fas fa-trophy" aria-hidden="true"></i><span>RANKING GERAL</span></a>
+        <a class="mobile-drawer-link" href="../index.html?tab=sobre"><i class="fas fa-circle-info" aria-hidden="true"></i><span>SOBRE NÓS</span></a>
+        <a class="mobile-drawer-link" href="../index.html?tab=contato"><i class="fas fa-envelope" aria-hidden="true"></i><span>CONTATO</span></a>
+      </nav>
+      <p class="mobile-drawer-footer">PLATAFORMA FREITAS · FREE FIRE</p>
+    </aside>
     <section class="mb-hero">
       <div class="mb-wrap mb-hero-grid">
         <div>
@@ -131,5 +160,6 @@
     </div>
   </div>
   <div class="mb-toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="../js/mobile-sidebar.js?v=mobile-sidebar-1"></script>
 </body>
 </html>

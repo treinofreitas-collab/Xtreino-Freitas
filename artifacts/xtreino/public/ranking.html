@@ -12,6 +12,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="mobile-optimizations.css">
+    <link rel="stylesheet" href="mobile-sidebar.css?v=mobile-side-menu-2">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body {
@@ -168,8 +169,36 @@
                 <a href="ranking.html" aria-current="page" class="tab-main-link tab-nav-active text-sm text-teal-700">RANKING GERAL</a>
             </div>
             <a href="client.html" class="shrink-0 rounded-xl bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-teal-600 md:px-5 md:text-sm">MINHA CONTA</a>
+            <button type="button" id="mobileMenuToggle" class="mobile-menu-toggle md:hidden"
+                aria-label="Abrir menu" aria-expanded="false" aria-controls="mobileSideMenu">
+                <i class="fas fa-bars" aria-hidden="true"></i>
+            </button>
         </nav>
     </header>
+
+    <button type="button" id="mobileDrawerBackdrop" class="mobile-drawer-backdrop"
+        aria-label="Fechar menu" tabindex="-1"></button>
+    <aside id="mobileSideMenu" class="mobile-side-drawer" role="dialog" aria-modal="true"
+        aria-labelledby="mobileDrawerTitle" aria-hidden="true" inert>
+        <div class="mobile-drawer-header">
+            <div class="mobile-drawer-brand">
+                <img src="assets/images/Logo - Xtreino Freitas.png" alt="">
+                <div><span>PLATAFORMA FREITAS</span><h2 id="mobileDrawerTitle">Navegação</h2></div>
+            </div>
+            <button type="button" id="mobileDrawerClose" class="mobile-drawer-close" aria-label="Fechar menu">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+        <nav class="mobile-drawer-links" aria-label="Navegação principal">
+            <a class="mobile-drawer-link" href="index.html?tab=eventos"><i class="fas fa-khanda" aria-hidden="true"></i><span class="mobile-drawer-event-label"><strong>EVENTOS:&nbsp;</strong><small>CAMPEONATOS, TREINOS E DIÁRIOS</small></span></a>
+            <a class="mobile-drawer-link" href="index.html?tab=loja"><i class="fas fa-store" aria-hidden="true"></i><span>LOJA</span></a>
+            <a class="mobile-drawer-link" href="mercado-da-bala/"><i class="fas fa-crosshairs" aria-hidden="true"></i><span>MERCADO DA BALA</span></a>
+            <a class="mobile-drawer-link is-active" href="ranking.html" aria-current="page"><i class="fas fa-trophy" aria-hidden="true"></i><span>RANKING GERAL</span></a>
+            <a class="mobile-drawer-link" href="index.html?tab=sobre"><i class="fas fa-circle-info" aria-hidden="true"></i><span>SOBRE NÓS</span></a>
+            <a class="mobile-drawer-link" href="index.html?tab=contato"><i class="fas fa-envelope" aria-hidden="true"></i><span>CONTATO</span></a>
+        </nav>
+        <p class="mobile-drawer-footer">PLATAFORMA FREITAS · FREE FIRE</p>
+    </aside>
 
     <main class="ranking-main px-4 py-8 md:px-6 md:py-12">
         <section class="mx-auto max-w-5xl">
@@ -246,5 +275,6 @@
     </script>
     <script type="module" src="config/firebase.js"></script>
     <script type="module" src="js/public-general-ranking.mjs?v=ranking-history-server-1"></script>
+    <script type="module" src="js/mobile-sidebar.js?v=mobile-sidebar-1"></script>
 </body>
 </html>
