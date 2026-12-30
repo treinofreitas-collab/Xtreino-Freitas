@@ -1,0 +1,298 @@
+/* Identidade da sala de equipe: verde-azulado e amarelo da Plataforma Freitas. */
+#modalEquipe {
+  z-index: 150;
+  background: rgba(7, 23, 22, .72);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+#modalEquipe .team-modal-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90dvh, 780px);
+  overflow: hidden;
+  border: 1px solid rgba(7, 94, 89, .14);
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(7, 31, 29, .28);
+}
+#modalEquipe .team-modal-header {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 auto;
+  padding: 1rem 1.25rem .8rem;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(236, 212, 20, .2), transparent 38%),
+    linear-gradient(125deg, #102b27 0%, #075e59 58%, #087f73 100%);
+}
+#modalEquipe .team-modal-header h3 {
+  font-family: 'Barlow Condensed', 'DM Sans', sans-serif;
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: .025em;
+}
+#modalEquipe .team-modal-brand-icon {
+  border: 1px solid rgba(255, 255, 255, .22);
+  background: rgba(255, 255, 255, .1);
+  color: #ecd414;
+}
+#modalEquipe .team-modal-brand-icon i,
+#modalEquipe .team-modal-header button {
+  color: #fff;
+  opacity: 1;
+}
+#modalEquipe .team-modal-header .equipe-dot { background: #ecd414 !important; }
+#modalEquipe .team-modal-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: #f5f8f7;
+}
+#modalEquipe .team-create-option {
+  border: 1px solid #087f73;
+  background: linear-gradient(140deg, #075e59, #0b8d81);
+  box-shadow: 0 8px 18px rgba(7, 94, 89, .16);
+}
+#modalEquipe .team-create-option > div:first-child {
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(255, 255, 255, .12);
+}
+#modalEquipe .team-create-option > div:first-child i { color: #ecd414; }
+#modalEquipe .team-secondary-option {
+  border-color: #d7e6e2;
+  background: #fff;
+}
+#modalEquipe .team-secondary-option:hover {
+  border-color: #0b9688;
+  background: #f5fbf9;
+}
+#modalEquipe .team-secondary-option > div:first-child { background: #eff8f6; }
+#modalEquipe .team-secondary-option .fa-ticket-alt { color: #087f73; }
+#modalEquipe .team-primary-action {
+  min-height: 44px;
+  border: 1px solid #d2bd16;
+  color: #172523;
+  background: linear-gradient(135deg, #f4df23, #ecd414);
+  box-shadow: 0 6px 16px rgba(179, 153, 0, .18);
+}
+#modalEquipe .team-primary-action:hover {
+  background: linear-gradient(135deg, #f8e950, #dfc90d);
+}
+#modalEquipe .team-invite-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(236, 212, 20, .42);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(11, 183, 167, .24), transparent 40%),
+    linear-gradient(140deg, #102b27 0%, #075e59 66%, #063f3d 100%);
+  box-shadow: 0 14px 28px rgba(7, 31, 29, .2);
+}
+#modalEquipe #equipeCodigoSection > p:first-child {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  color: #fff8b6;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .035em;
+}
+#modalEquipe #equipeCodigoSection > p:first-child i { color: #ecd414; }
+#modalEquipe .team-invite-code {
+  min-height: 48px;
+  border-color: rgba(255, 255, 255, .42);
+  border-radius: 12px;
+  color: #075e59;
+  font-family: 'Space Mono', monospace;
+  letter-spacing: .32em;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, .12);
+}
+#modalEquipe .team-copy-button {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  min-width: 44px;
+  min-height: 48px;
+  border: 1px solid #f5e65e;
+  color: #173b45;
+  background: #ecd414;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, .14);
+}
+#modalEquipe .team-copy-button:hover { background: #f5e65e; }
+#modalEquipe #equipeCodigoSection button[onclick="compartilharConvite()"] {
+  min-height: 46px;
+  border: 1px solid rgba(255, 255, 255, .25);
+  box-shadow: 0 7px 16px rgba(0, 0, 0, .15);
+  transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
+}
+#modalEquipe #equipeCodigoSection button[onclick="compartilharConvite()"]:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, .2);
+}
+#modalEquipe .team-roster-heading {
+  position: relative;
+  overflow: hidden;
+  padding: 12px 14px 15px;
+  border: 1px solid rgba(236, 212, 20, .28);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(11, 183, 167, .22), transparent 42%),
+    linear-gradient(130deg, #102b27, #075e59 72%, #063f3d);
+  box-shadow: 0 9px 20px rgba(7, 31, 29, .14);
+}
+#modalEquipe .team-roster-heading::before,
+#modalEquipe .team-roster-heading::after {
+  position: absolute;
+  bottom: 0;
+  left: 12px;
+  width: calc(100% - 24px);
+  height: 3px;
+  border-radius: 999px;
+  content: "";
+}
+#modalEquipe .team-roster-heading::before { background: rgba(255, 255, 255, .16); }
+#modalEquipe .team-roster-heading::after {
+  background: #ecd414;
+  box-shadow: 0 0 10px rgba(236, 212, 20, .46);
+  transform: scaleX(var(--team-goal-progress, .25));
+  transform-origin: left center;
+  transition: transform .35s ease;
+}
+#modalEquipe #equipeTimeLogo {
+  width: 52px;
+  height: 52px;
+  border: 1px solid rgba(236, 212, 20, .5);
+  background: rgba(255, 255, 255, .12);
+  color: #ecd414;
+}
+#modalEquipe #equipeLogoPreview {
+  border-color: #78c9bd;
+  background: linear-gradient(145deg, #effaf8, #fffdf2);
+  color: #087f73;
+}
+#modalEquipe #equipeLogoPreview i,
+#modalEquipe #equipeLogoPreview span { color: #087f73; }
+#modalEquipe #equipeTimeExistente {
+  border-color: #b6e4dc;
+  background: #effaf7;
+}
+#modalEquipe #equipeTimeExistente > p:first-child { color: #087f73; }
+#modalEquipe #equipeLogoExistente,
+#modalEquipe #equipeConviteLogoPreview {
+  border: 1px solid #c2e7e0;
+  background: #eaf8f5;
+  color: #087f73;
+}
+#modalEquipe #equipeLogoExistente i,
+#modalEquipe #equipeConviteLogoPreview i { color: #087f73; }
+#modalEquipe #equipePreviewConvite {
+  border-color: #cce5df;
+  background: #f4faf8;
+}
+#modalEquipe #equipeTimeNomeDisplay {
+  color: #fff;
+  font-family: 'Barlow Condensed', 'DM Sans', sans-serif;
+  font-size: 1.2rem;
+  letter-spacing: .04em;
+}
+#modalEquipe #equipeContadorMembros {
+  padding: .18rem .55rem;
+  color: #173b45;
+  background: #ecd414;
+  font-size: .7rem;
+}
+#modalEquipe #equipeStatusTexto { color: rgba(255, 255, 255, .8); }
+#modalEquipe #equipeMembrosTitulo,
+#modalEquipe #equipeReservasSection > p {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  color: #173b45;
+  font-size: .69rem;
+  font-weight: 800;
+  letter-spacing: .09em;
+}
+#modalEquipe #equipeMembrosTitulo::before,
+#modalEquipe #equipeReservasSection > p::before {
+  width: 4px;
+  height: 14px;
+  border-radius: 4px;
+  background: #ecd414;
+  content: "";
+}
+#modalEquipe #equipeMembrosGrid,
+#modalEquipe #equipeReservasGrid { gap: .55rem; }
+#modalEquipe .equipe-membro-card {
+  min-height: 56px;
+  padding: .55rem .65rem;
+  border-width: 1px;
+  border-radius: 13px;
+  box-shadow: 0 3px 10px rgba(23, 59, 69, .035);
+}
+#modalEquipe #equipeMembrosGrid .equipe-membro-card.preenchido {
+  border-color: #b3dfd7;
+  background: linear-gradient(140deg, #fff, #effaf7);
+}
+#modalEquipe #equipeMembrosGrid .equipe-membro-card.vazio {
+  border-color: #d9e4e1;
+  background: rgba(255, 255, 255, .72);
+}
+#modalEquipe .equipe-membro-info p:first-child { color: #1f3434; font-size: .72rem; }
+#modalEquipe .equipe-membro-info p + p { color: #087f73; }
+#modalEquipe .equipe-avatar {
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 1px solid rgba(255, 255, 255, .56);
+  box-shadow: 0 2px 8px rgba(7, 94, 89, .14);
+}
+#modalEquipe #equipeReservasGrid .equipe-membro-card.preenchido.reserva {
+  border-color: #e8d99d;
+  background: #fffbed;
+}
+#modalEquipe .equipe-avatar { background: linear-gradient(135deg, #087f73, #0bb7a7); }
+#modalEquipe .equipe-avatar.vazio { background: #e7eeec; }
+#modalEquipe .equipe-avatar.reserva { background: linear-gradient(135deg, #b48b11, #e2c72b); }
+#modalEquipe #btnAtualizarLogoTime {
+  border: 1px solid #b6e4dc;
+  color: #087f73;
+  background: #eef9f6;
+}
+#modalEquipe #btnAtualizarLogoTime:hover { background: #dff3ee; }
+#modalEquipe input:not([type="file"]) { border-color: #d5e3df; }
+#modalEquipe input:not([type="file"]):focus {
+  border-color: #087f73;
+  box-shadow: 0 0 0 3px rgba(7, 183, 180, .14);
+}
+#modalEquipe .team-modal-body > .equipe-step > .border-t { border-color: #e3ece9; }
+#modalEquipe #equipeAguardandoInfo > div {
+  border-color: #ecd414;
+  color: #665500;
+  background: linear-gradient(120deg, #fff8c9, #fffdf0);
+  box-shadow: 0 5px 14px rgba(179, 153, 0, .1);
+}
+#modalEquipe #equipeAguardandoInfo > div > span:first-child {
+  background: #d2bd16;
+  box-shadow: 0 0 0 4px rgba(236, 212, 20, .18);
+}
+
+@media (max-width: 767px) {
+  #modalEquipe {
+    align-items: flex-end !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  #modalEquipe .team-modal-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-radius: 1.5rem 1.5rem 0 0 !important;
+  }
+  #modalEquipe .team-modal-header { padding: .9rem 1rem .7rem; }
+  #modalEquipe .team-modal-body {
+    padding: 1rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+  #modalEquipe #equipeCodigoSection { padding: .85rem; }
+  #modalEquipe .team-roster-heading { padding: 10px 11px 14px; }
+}

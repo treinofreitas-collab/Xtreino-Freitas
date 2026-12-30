@@ -4,6 +4,106 @@ service cloud.firestore {
     function isSignedIn() { return request.auth != null; }
     function isSelf(userId) { return isSignedIn() && request.auth.uid == userId; }
 
+    function isFreeTrainingTeamEventId(eventId) {
+      return eventId == 'VZ12DUp0bGGrr9VX9Lsp';
+    }
+
+    function validFreeTrainingTeamCreate() {
+      return isSignedIn() &&
+        isFreeTrainingTeamEventId(request.resource.data.get('adminEventId', '')) &&
+        request.resource.data.get('capitaoId', '') == request.auth.uid &&
+        request.resource.data.get('membrosUids', []) is list &&
+        request.resource.data.membrosUids.size() == 1 &&
+        request.resource.data.membrosUids.hasAny([request.auth.uid]) &&
+        request.resource.data.get('membros', []) is list &&
+        request.resource.data.membros.size() == 1 &&
+        request.resource.data.membros[0].uid == request.auth.uid &&
+        request.resource.data.get('status', '') == 'aguardando' &&
+        request.resource.data.get('codigoConvite', '') is string &&
+        request.resource.data.codigoConvite.size() == 6 &&
+        request.resource.data.get('maxMembers', 8) == 8;
+    }
+
+    function captainRemovesFreeTeamMember(oldUids, newUids, oldMembers, newMembers) {
+      return request.auth.uid == resource.data.capitaoId &&
+        newUids.hasAny([request.auth.uid]) &&
+        oldUids.hasAll(newUids) &&
+        oldMembers.hasAll(newMembers) &&
+        newUids.size() < oldUids.size();
+    }
+
+    function memberJoinsFreeTeam(oldUids, newUids, oldMembers, newMembers) {
+      return request.auth.uid != resource.data.capitaoId &&
+        !oldUids.hasAny([request.auth.uid]) &&
+        newUids.hasAll(oldUids) &&
+        newUids.hasAny([request.auth.uid]) &&
+        newMembers.hasAll(oldMembers) &&
+        newUids.size() == oldUids.size() + 1 &&
+        newMembers.size() == oldMembers.size() + 1;
+    }
+
+    function memberLeavesFreeTeam(oldUids, newUids, oldMembers, newMembers) {
+      return request.auth.uid != resource.data.capitaoId &&
+        oldUids.hasAny([request.auth.uid]) &&
+        !newUids.hasAny([request.auth.uid]) &&
+        oldUids.hasAll(newUids) &&
+        oldMembers.hasAll(newMembers) &&
+        newUids.size() == oldUids.size() - 1 &&
+        newMembers.size() == oldMembers.size() - 1;
+    }
+
+    function captainUpdatesFreeTeamLogo(changedKeys, oldUids, newUids, oldMembers, newMembers) {
+      return request.auth.uid == resource.data.capitaoId &&
+        changedKeys.hasOnly(['logoUrl', 'logoOriginalUrl', 'logoOriginalUpdatedAt']) &&
+        newUids == oldUids && newMembers == oldMembers;
+    }
+
+    function validFreeTrainingTeamUpdate() {
+      let oldUids = resource.data.get('membrosUids', []);
+      let newUids = request.resource.data.get('membrosUids', []);
+      let oldMembers = resource.data.get('membros', []);
+      let newMembers = request.resource.data.get('membros', []);
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      let rosterShapeValid = oldUids is list && newUids is list &&
+        oldMembers is list && newMembers is list &&
+        oldUids.size() >= 1 && oldUids.size() <= 8 &&
+        newUids.size() >= 1 && newUids.size() <= 8 &&
+        oldMembers.size() == oldUids.size() &&
+        newMembers.size() == newUids.size();
+      return isSignedIn() &&
+        isFreeTrainingTeamEventId(resource.data.get('adminEventId', '')) &&
+        isFreeTrainingTeamEventId(request.resource.data.get('adminEventId', '')) &&
+        request.resource.data.get('capitaoId', '') == resource.data.get('capitaoId', '') &&
+        request.resource.data.get('codigoConvite', '') == resource.data.get('codigoConvite', '') &&
+        rosterShapeValid &&
+        ((newUids.size() >= 4 && request.resource.data.get('status', '') == 'completo') ||
+          (newUids.size() < 4 && request.resource.data.get('status', '') == 'aguardando')) &&
+        (captainUpdatesFreeTeamLogo(changedKeys, oldUids, newUids, oldMembers, newMembers) ||
+          (changedKeys.hasOnly(['membros', 'membrosUids', 'status']) &&
+            (captainRemovesFreeTeamMember(oldUids, newUids, oldMembers, newMembers) ||
+              memberJoinsFreeTeam(oldUids, newUids, oldMembers, newMembers) ||
+              memberLeavesFreeTeam(oldUids, newUids, oldMembers, newMembers))));
+    }
+
+    function validFreeTrainingRegistration() {
+      let teamId = request.resource.data.get('teamId', '');
+      let teamPath = /databases/$(database)/documents/teams/$(teamId);
+      return isSignedIn() &&
+        request.resource.data.get('adminEventId', '') == 'VZ12DUp0bGGrr9VX9Lsp' &&
+        request.resource.data.get('userId', '') == request.auth.uid &&
+        teamId is string && teamId.size() > 0 &&
+        exists(teamPath) &&
+        get(teamPath).data.get('adminEventId', '') == 'VZ12DUp0bGGrr9VX9Lsp' &&
+        get(teamPath).data.get('capitaoId', '') == request.auth.uid &&
+        request.resource.data.get('teamName', '') == get(teamPath).data.get('nome', '') &&
+        get(teamPath).data.get('membrosUids', []) is list &&
+        get(teamPath).data.membrosUids.size() >= 4 &&
+        get(teamPath).data.membrosUids.size() <= 8 &&
+        get(teamPath).data.membrosUids.hasAny([request.auth.uid]) &&
+        request.resource.data.get('teamMemberUids', []) == get(teamPath).data.membrosUids &&
+        request.resource.data.get('teamMemberCount', 0) == get(teamPath).data.membrosUids.size();
+    }
+
     // CEO with elevated administrative permissions. Admin is scoped to Free Fire scoring below.
     function isAdmin() {
       return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Ceo','CEO','ceo'];
@@ -302,10 +402,13 @@ service cloud.firestore {
           )
         )
       );
-      allow create: if canReadAll() || (isSignedIn() &&
+      allow create: if (canReadAll() || (isSignedIn() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'pending' &&
-        !request.resource.data.keys().hasAny(['paidWithTokens', 'tokensUsed', 'paidAt', 'paymentId', 'verifiedOnServer']));
+        !request.resource.data.keys().hasAny(['paidWithTokens', 'tokensUsed', 'paidAt', 'paymentId', 'verifiedOnServer']))) &&
+        (!(isFreeTrainingTeamEventId(request.resource.data.get('adminEventId', '')) ||
+          isFreeTrainingTeamEventId(request.resource.data.get('eventType', ''))) ||
+          validFreeTrainingRegistration());
       allow update: if canReadAll();
       allow delete: if isAdmin() || isGerente();
     }
@@ -617,8 +720,13 @@ service cloud.firestore {
     // teams — sistema de times para treino gratuito
     match /teams/{teamId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn();
+      allow create: if isSignedIn() &&
+        (!isFreeTrainingTeamEventId(request.resource.data.get('adminEventId', '')) ||
+          validFreeTrainingTeamCreate());
+      allow update: if isSignedIn() &&
+        (!(isFreeTrainingTeamEventId(resource.data.get('adminEventId', '')) ||
+          isFreeTrainingTeamEventId(request.resource.data.get('adminEventId', ''))) ||
+          validFreeTrainingTeamUpdate());
       allow delete: if isSignedIn() && request.auth.uid == resource.data.capitaoId;
     }
 

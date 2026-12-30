@@ -560,6 +560,7 @@ function onAuthLogged(user) {
     // }, 1000);
 
     // Não abre automaticamente a área do cliente - só quando clicar em MINHA CONTA
+    setTimeout(() => resumePendingFreeTrainingInvite(), 350);
 }
 
 function toggleAccountButtons(isLogged) {
@@ -5238,10 +5239,18 @@ function openScheduleModal(eventType, options = {}) {
     })();
     updateScheduleCouponUI();
 
-    // Mostrar seção de times para todos os eventos pagos (inclui xtreino-tokens)
+    // A inscrição deste evento já traz o time confirmado; outros fluxos mantêm os campos atuais.
+    const isFreeTeamRegistration = isFreeTrainingTeamEvent(inferredAdminEventId, cfg);
     const _teamsSectionEl = document.getElementById('teamsSection');
-    if (_teamsSectionEl) _teamsSectionEl.style.display = '';
-    addTeam();
+    if (_teamsSectionEl) _teamsSectionEl.style.display = isFreeTeamRegistration ? 'none' : '';
+    if (isFreeTeamRegistration) {
+        const teamsContainer = document.getElementById('teamsContainer');
+        if (teamsContainer) teamsContainer.innerHTML = '';
+        teams = [];
+        teamCounter = 0;
+    } else {
+        addTeam();
+    }
 
     // Sincronizar tokens do usuário antes de qualquer checagem
     try { if (typeof syncUserTokens === 'function') { syncUserTokens(); } } catch (_) { }
@@ -5380,10 +5389,10 @@ function openScheduleModal(eventType, options = {}) {
 
     const teamsSection = document.getElementById('teamsSection');
     if (teamsSection) {
-        // Ocultar apenas se for evento GRATUITO do tipo xtreino-tokens (usa modal próprio)
-        // Eventos xtreino-tokens PAGOS usam este modal e precisam mostrar a seção de time
+        // Só o evento de treino gratuito por equipe usa o roster já confirmado.
         const _isFreeTeamEvt = (eventType === 'xtreino-tokens' || getActiveScheduleConfig(eventType).eventType === 'xtreino-tokens')
-            && (cfg.price === 0 || cfg.isFree === true);
+            && (cfg.price === 0 || cfg.isFree === true)
+            || isFreeTrainingTeamEvent(modal.dataset.adminEventId, cfg);
         teamsSection.style.display = _isFreeTeamEvt ? 'none' : 'block';
     }
 
@@ -5631,6 +5640,16 @@ function addSelectedDate() {
     const date = input.value;
     if (!isValidScheduleDate(date, eventType)) {
         alert('Data inválida para este evento.');
+        return;
+    }
+    if (isFreeTrainingTeamEvent(modal?.dataset?.adminEventId, getActiveScheduleConfig(eventType))) {
+        selectedDates = [date];
+        selectedTimes = [];
+        updateSelectedTimeDisplay();
+        updateReservationsSummary();
+        renderSelectedDatesList();
+        renderScheduleTimes();
+        handleSchedulePixSelectionChange();
         return;
     }
     if (!selectedDates.includes(date)) {
@@ -7400,6 +7419,11 @@ function isTimeSelected(date, schedule) {
 function selectTime(schedule, element) {
     const date = document.getElementById('schedDate').value;
     const index = selectedTimes.findIndex(item => item.date === date && item.schedule === schedule);
+    const modal = document.getElementById('scheduleModal');
+    const singleTeamBooking = isFreeTrainingTeamEvent(
+        modal?.dataset?.adminEventId,
+        getActiveScheduleConfig(modal?.dataset?.eventType || ''),
+    );
 
     if (index !== -1) {
         // Remove
@@ -7407,10 +7431,21 @@ function selectTime(schedule, element) {
         element.classList.remove('bg-blue-600', 'text-white');
         element.classList.add('bg-white', 'text-gray-700', 'border-gray-300');
     } else {
+        if (singleTeamBooking && selectedTimes.length > 0) {
+            selectedTimes = [];
+            document.querySelectorAll('#scheduleModal .slot-btn.bg-blue-600').forEach(button => {
+                button.classList.remove('bg-blue-600', 'text-white');
+                button.classList.add('bg-white', 'text-gray-700', 'border-gray-300');
+            });
+        }
         // Adiciona
         selectedTimes.push({ date, schedule });
         element.classList.remove('bg-white', 'text-gray-700', 'border-gray-300');
         element.classList.add('bg-blue-600', 'text-white');
+    }
+    if (singleTeamBooking) {
+        selectedDates = [date];
+        renderSelectedDatesList();
     }
     handleSchedulePixSelectionChange();
 
@@ -8642,6 +8677,7 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
         // Validações básicas
         const date = document.getElementById('schedDate').value;
         const datesToUse = (selectedDates && selectedDates.length > 0) ? [...selectedDates] : [date];
+        const isFreeTeamBooking = isFreeTrainingTeamEvent(modal?.dataset?.adminEventId, cfg);
         if (datesToUse.some(bookingDate => !isValidScheduleDate(bookingDate, rawEventType))) {
             const activeDateConfig = getActiveScheduleConfig(rawEventType);
             const isSeason7Date = isCampSeason7ScheduleConfig(activeDateConfig);
@@ -8655,6 +8691,15 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
         // Horário obrigatório para TODOS os tipos de evento (incluindo gratuitos)
         if (selectedTimes.length === 0) {
             alert('Selecione pelo menos um horário.');
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldText; }
+            return;
+        }
+        if (isFreeTeamBooking && (
+            datesToUse.length !== 1
+            || selectedTimes.length !== 1
+            || selectedTimes[0]?.date !== datesToUse[0]
+        )) {
+            alert('Escolha somente uma data e um horário para inscrever o time.');
             if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldText; }
             return;
         }
@@ -8682,14 +8727,37 @@ async function submitSchedule(e, useTokens = false, useAssociationCredits = fals
         });
 
         // Eventos de time (xtreino-tokens) vêm sem formulário DOM — usar dados do time confirmado
-        const _isTeamEvt = rawEventType === 'xtreino-tokens' || scheduleConfig[rawEventType]?.eventType === 'xtreino-tokens';
+        const _isTeamEvt = rawEventType === 'xtreino-tokens'
+            || scheduleConfig[rawEventType]?.eventType === 'xtreino-tokens'
+            || isFreeTeamBooking;
         if (_isTeamEvt && teamsData.length === 0) {
             // Fallback em cascata: _equipeAtual → perfil do usuário → string vazia
             teamsData.push({
                 name: _equipeAtual?.nome || window.currentUserProfile?.teamName || window.currentUserProfile?.name || '',
                 email: _equipeAtual?.email || window.currentUserProfile?.email || '',
-                phone: _equipeAtual?.phone || window.currentUserProfile?.phone || ''
+                phone: _equipeAtual?.phone || window.currentUserProfile?.phone || '',
+                ...(isFreeTeamBooking ? {
+                    id: _equipeAtual?.id || '',
+                    memberUids: Array.isArray(_equipeAtual?.membrosUids) ? [..._equipeAtual.membrosUids] : [],
+                    memberCount: getEquipeMemberCount(_equipeAtual),
+                } : {}),
             });
+        }
+
+        if (isFreeTeamBooking) {
+            const teamMemberCount = getEquipeMemberCount(_equipeAtual);
+            if (
+                !_equipeAtual
+                || _equipeAtual.adminEventId !== modal.dataset.adminEventId
+                || _equipeAtual.capitaoId !== window.firebaseAuth?.currentUser?.uid
+                || teamMemberCount < FREE_TRAINING_TEAM_MIN_MEMBERS
+                || teamMemberCount > FREE_TRAINING_TEAM_MAX_MEMBERS
+                || teamsData.length !== 1
+            ) {
+                alert('Somente o capitão pode inscrever um time deste evento com 4 a 8 jogadores.');
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldText; }
+                return;
+            }
         }
 
         if (teamsData.length === 0) {
@@ -9465,6 +9533,8 @@ function _showFreeSlotChoiceModal(rawEventType, cfg, teamsData, datesToUse, sele
 
 async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesToUse, selectedTimesArg, overrideStatus) {
     try {
+        const scheduleModal = document.getElementById('scheduleModal');
+        const isFreeTeamBooking = isFreeTrainingTeamEvent(scheduleModal?.dataset?.adminEventId, cfg);
         if (isModoLigaBooking() && !validateModoLigaSpecLogoSelections(teamsData)) return;
         if (!window.isLoggedIn || !window.firebaseAuth?.currentUser) {
             closeScheduleModal();
@@ -9478,12 +9548,58 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
             alert('Selecione pelo menos um horário antes de confirmar.');
             return;
         }
+        if (isFreeTeamBooking) {
+            const memberCount = getEquipeMemberCount(_equipeAtual);
+            if (
+                datesToUse?.length !== 1
+                || selectedTimesArg.length !== 1
+                || selectedTimesArg[0]?.date !== datesToUse[0]
+                || teamsData?.length !== 1
+                || !_equipeAtual?.id
+                || _equipeAtual.adminEventId !== scheduleModal.dataset.adminEventId
+                || _equipeAtual.capitaoId !== window.firebaseAuth.currentUser.uid
+                || memberCount < FREE_TRAINING_TEAM_MIN_MEMBERS
+                || memberCount > FREE_TRAINING_TEAM_MAX_MEMBERS
+                || !Array.isArray(_equipeAtual.membrosUids)
+                || !_equipeAtual.membrosUids.includes(window.firebaseAuth.currentUser.uid)
+            ) {
+                alert('Não foi possível validar o time. Confirme que você é o capitão e que a equipe tem de 4 a 8 jogadores.');
+                return;
+            }
+        }
 
         // Aguardar Firebase ficar pronto (até 3s — já deve estar pronto na hora do clique)
         await waitForFirebase(3000);
         if (!window.firebaseReady || !window.firebaseDb) throw new Error('Não foi possível conectar ao banco de dados. Verifique sua internet e tente novamente.');
 
-        const { collection, addDoc, serverTimestamp } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const { collection, addDoc, serverTimestamp, doc, getDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+
+        let bookingTeam = _equipeAtual;
+        if (isFreeTeamBooking) {
+            if (!bookingTeam?.id || teamsData?.[0]?.id !== bookingTeam.id) {
+                throw new Error('O time selecionado não corresponde à equipe aberta.');
+            }
+            const teamSnap = await getDoc(doc(window.firebaseDb, 'teams', bookingTeam.id));
+            if (!teamSnap.exists()) throw new Error('Esse time não existe mais.');
+            bookingTeam = { id: teamSnap.id, ...teamSnap.data() };
+            const teamUids = Array.isArray(bookingTeam.membrosUids) ? bookingTeam.membrosUids : [];
+            const uniqueTeamUids = [...new Set(teamUids)];
+            if (
+                bookingTeam.adminEventId !== scheduleModal.dataset.adminEventId
+                || bookingTeam.capitaoId !== window.firebaseAuth.currentUser.uid
+                || uniqueTeamUids.length < FREE_TRAINING_TEAM_MIN_MEMBERS
+                || uniqueTeamUids.length > FREE_TRAINING_TEAM_MAX_MEMBERS
+                || !uniqueTeamUids.includes(window.firebaseAuth.currentUser.uid)
+            ) {
+                throw new Error('O time precisa ter de 4 a 8 jogadores e estar sob o seu comando.');
+            }
+            teamsData = [{
+                ...teamsData[0],
+                name: bookingTeam.nome || teamsData[0].name,
+                email: bookingTeam.email || teamsData[0].email,
+                phone: bookingTeam.phone || teamsData[0].phone,
+            }];
+        }
 
         const isLiga = (cfg.modo || '').toUpperCase().includes('LIGA');
         const vagas = cfg.vagas || 0;
@@ -9617,6 +9733,11 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
                             external_reference: externalRef,
                             isFreeEvent: true,
                             freeParticipationStatus: overrideStatus || 'confirmed',
+                            ...(isFreeTeamBooking ? {
+                                teamId: bookingTeam.id,
+                                teamMemberUids: [...new Set(bookingTeam.membrosUids)],
+                                teamMemberCount: new Set(bookingTeam.membrosUids).size,
+                            } : {}),
                             ...(overrideStatus === 'lisagem_gratis' ? { lisagemGratis: true } : {}),
                             isLiga,
                         });
@@ -11387,6 +11508,41 @@ function _eventoUrl(eventType, docId, eventData) {
 
 // ==================== EVENTOS DINÂMICOS (adminEvents) ====================
 
+const FREE_TRAINING_TEAM_EVENT_ID = 'VZ12DUp0bGGrr9VX9Lsp';
+const FREE_TRAINING_TEAM_MIN_MEMBERS = 4;
+const FREE_TRAINING_TEAM_MAX_MEMBERS = 8;
+
+function isFreeTrainingTeamEvent(eventId, eventData = {}) {
+    const hasPrice = Object.prototype.hasOwnProperty.call(eventData, 'price')
+        || Object.prototype.hasOwnProperty.call(eventData, 'preco');
+    const configuredPrice = eventData.price ?? eventData.preco;
+    const isFree = eventData.isFree === true
+        || eventData.entrada === 'GRÁTIS'
+        || (hasPrice && Number(configuredPrice) === 0);
+    return String(eventId || '') === FREE_TRAINING_TEAM_EVENT_ID && isFree;
+}
+
+function openFreeTrainingInviteWhenReady(adminEventId, inviteCode, attempt = 0) {
+    const eventConfig = scheduleConfig[adminEventId];
+    if (eventConfig) {
+        if (isFreeTrainingTeamEvent(adminEventId, eventConfig)) {
+            window.abrirModalEquipe?.(adminEventId, inviteCode);
+        } else {
+            window._pendingFreeTrainingTeamInvite = null;
+            try { sessionStorage.removeItem('_pendingFreeTrainingTeamInvite'); } catch (_) {}
+            showToast('error', 'Este evento não está disponível para inscrição gratuita por equipe.');
+        }
+        return;
+    }
+    if (attempt >= 60) {
+        window._pendingFreeTrainingTeamInvite = null;
+        try { sessionStorage.removeItem('_pendingFreeTrainingTeamInvite'); } catch (_) {}
+        showToast('error', 'Não foi possível carregar o evento do convite. Atualize a página e tente novamente.');
+        return;
+    }
+    setTimeout(() => openFreeTrainingInviteWhenReady(adminEventId, inviteCode, attempt + 1), 250);
+}
+
 async function loadDynamicEvents() {
     const grid = document.getElementById('dynamicEventsGrid');
     const fallback = document.getElementById('staticEventsGrid');
@@ -11449,8 +11605,10 @@ async function loadDynamicEvents() {
                 </button>`
                 : '';
             const _isFreeEv = !ev.preco || ev.entrada === 'GRÁTIS' || Number(ev.preco) === 0;
-            // Apenas eventos GRATUITOS do tipo xtreino-tokens usam o modal de time gratuito
-            const _isEquipeEvent = ev.eventType === 'xtreino-tokens' && _isFreeEv;
+            // A inscrição com equipe de 4 a 8 jogadores vale somente para este evento grátis.
+            const _isFreeTeamSignup = isFreeTrainingTeamEvent(d.id, ev);
+            const _isLegacyFreeTeamEvent = !_isFreeTeamSignup && ev.eventType === 'xtreino-tokens' && _isFreeEv;
+            const _isEquipeEvent = _isFreeTeamSignup || _isLegacyFreeTeamEvent;
             scheduleConfig[d.id] = {
                 label: displayName,
                 price: Number(ev.preco) || 0,
@@ -11483,8 +11641,10 @@ async function loadDynamicEvents() {
             const _isEmBreve = ev.status === 'Em breve';
             const btnLabel = _isEquipeEvent ? 'INSCREVER TIME' : (ev.entrada === 'PAGO' && ev.preco ? `INSCREVER — ${preco}` : 'RESERVAR VAGA');
             const evTypeParaModal = ev.eventType || d.id;
-            const btnOnclick = _isEquipeEvent
-                ? `abrirModalEquipe('${evTypeParaModal}')`
+            const btnOnclick = _isFreeTeamSignup
+                ? `abrirModalEquipe('${d.id}')`
+                : _isLegacyFreeTeamEvent
+                    ? `abrirModalEquipe('${evTypeParaModal}')`
                 : `openScheduleModal('${evTypeParaModal}', { adminEventId: '${d.id}' })`;
             const hasRegras = !!(ev.regras && ev.regras.trim());
             const btnHtml = _isEmBreve
@@ -12053,12 +12213,24 @@ window.openEventPayment = openEventPayment;
             && window.firebaseDb
             && typeof scheduleConfig !== 'undefined'
             && scheduleConfig[openEventId];
-        // Aguardar auth resolver: isLoggedIn true OU mais de 10s (40 tentativas × 250ms)
-        // Depois de 10s, abre mesmo assim — openScheduleModal trata o caso de não-logado
-        const authReady = window.isLoggedIn || attempts > 40;
+        // Dá tempo para o Firebase restaurar a sessão; no treino grátis, abre o login mais cedo.
+        const specificFreeTeamEvent = isFreeTrainingTeamEvent(openEventId, scheduleConfig[openEventId] || {});
+        const authReady = window.isLoggedIn || attempts > (specificFreeTeamEvent ? 12 : 40);
         if (ready && authReady) {
             if (typeof switchMainTab === 'function') switchMainTab('eventos');
-            setTimeout(() => openScheduleModal(openEventId, fromTeam ? { skipTeam: true } : undefined), 200);
+            setTimeout(() => {
+                if (isFreeTrainingTeamEvent(openEventId, scheduleConfig[openEventId]) && !fromTeam) {
+                    window.abrirModalEquipe?.(openEventId);
+                    return;
+                }
+                if (isFreeTrainingTeamEvent(openEventId, scheduleConfig[openEventId])) {
+                    _equipeAdminEventId = openEventId;
+                }
+                openScheduleModal(openEventId, {
+                    ...(fromTeam ? { skipTeam: true } : {}),
+                    adminEventId: openEventId,
+                });
+            }, 200);
         } else if (attempts < 60) {
             setTimeout(() => tryOpen(attempts + 1), 250);
         }
@@ -12577,12 +12749,37 @@ let _equipeAtual = null;
 let _equipeListenerUnsubscribe = null;
 let _equipeModo = 'criar';
 let _equipeSlotInfo = null;
+let _equipeAdminEventId = null;
+window._pendingFreeTrainingTeamInvite = null;
+
+function getEquipeMemberCount(time) {
+    if (isFreeTrainingTeamEvent(time?.adminEventId, { isFree: true })) {
+        return Array.isArray(time?.membrosUids) ? new Set(time.membrosUids).size : 0;
+    }
+    return (time?.membros || []).filter(member => member.role !== 'reserva').length;
+}
 
 // Verificar URL para convite automático na carga da página
 (function verificarConviteUrl() {
     const params = new URLSearchParams(window.location.search);
     const convite = params.get('convite') || params.get('invite');
     if (!convite) return;
+    const freeEventId = params.get('eventoGratuito') || '';
+    if (freeEventId) {
+        if (!isFreeTrainingTeamEvent(freeEventId, { isFree: true })) return;
+        savePendingFreeTrainingInvite(freeEventId, convite);
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('convite');
+            url.searchParams.delete('invite');
+            url.searchParams.delete('eventoGratuito');
+            window.history.replaceState({}, '', url.toString());
+        } catch (_) {}
+        const open = () => setTimeout(() => openFreeTrainingInviteWhenReady(freeEventId, convite), 1400);
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', open);
+        else open();
+        return;
+    }
     // Remover o param da URL sem recarregar
     try {
         const url = new URL(window.location.href);
@@ -12599,13 +12796,58 @@ let _equipeSlotInfo = null;
     }
 })();
 
+function savePendingFreeTrainingInvite(adminEventId, inviteCode) {
+    if (!isFreeTrainingTeamEvent(adminEventId, { isFree: true }) || !inviteCode) return;
+    const pending = {
+        adminEventId,
+        inviteCode: String(inviteCode).trim().toUpperCase(),
+    };
+    window._pendingFreeTrainingTeamInvite = pending;
+    try {
+        sessionStorage.setItem('_pendingFreeTrainingTeamInvite', JSON.stringify(pending));
+    } catch (_) {}
+}
+
+function resumePendingFreeTrainingInvite() {
+    if (!window.isLoggedIn || !window.firebaseAuth?.currentUser) return;
+    let pending = window._pendingFreeTrainingTeamInvite;
+    if (!pending) {
+        try { pending = JSON.parse(sessionStorage.getItem('_pendingFreeTrainingTeamInvite') || 'null'); }
+        catch (_) { pending = null; }
+    }
+    if (!pending || !isFreeTrainingTeamEvent(pending.adminEventId, { isFree: true }) || !pending.inviteCode) return;
+    window._pendingFreeTrainingTeamInvite = null;
+    try { sessionStorage.removeItem('_pendingFreeTrainingTeamInvite'); } catch (_) {}
+    setTimeout(() => openFreeTrainingInviteWhenReady(pending.adminEventId, pending.inviteCode), 250);
+}
+
 window.abrirModalEquipe = function(slotInfo, codigoPreenchido) {
+    const requestedEventId = String(slotInfo || '');
+    const isTargetFreeEvent = requestedEventId === FREE_TRAINING_TEAM_EVENT_ID
+        && isFreeTrainingTeamEvent(requestedEventId, scheduleConfig[requestedEventId] || {});
+    if (requestedEventId === FREE_TRAINING_TEAM_EVENT_ID && !isTargetFreeEvent) {
+        showToast('error', 'Este evento não está disponível para inscrição gratuita por equipe.');
+        return;
+    }
+    if (isTargetFreeEvent) {
+        _equipeAdminEventId = requestedEventId;
+        _equipeSlotInfo = requestedEventId;
+        if (codigoPreenchido) savePendingFreeTrainingInvite(requestedEventId, codigoPreenchido);
+    } else {
+        _equipeAdminEventId = null;
+        _equipeSlotInfo = slotInfo || null;
+    }
     if (!window.isLoggedIn || !window.firebaseAuth?.currentUser) {
-        showToast('Faça login para se inscrever em eventos.', 3000);
+        showToast('warning', codigoPreenchido
+            ? 'Faça login para aceitar o convite do time.'
+            : 'Faça login para continuar com a equipe.');
         openLoginModal();
         return;
     }
-    _equipeSlotInfo = slotInfo || null;
+    if (codigoPreenchido) {
+        window._pendingFreeTrainingTeamInvite = null;
+        try { sessionStorage.removeItem('_pendingFreeTrainingTeamInvite'); } catch (_) {}
+    }
     const modal = document.getElementById('modalEquipe');
     if (!modal) return;
     modal.classList.remove('hidden');
@@ -12669,9 +12911,12 @@ async function _carregarTimeExistente() {
         const db = window.firebaseDb;
         if (!db) return;
         const snap = await getDocs(query(collection(db, 'teams'), where('membrosUids', 'array-contains', window.currentUser.uid)));
-        if (!snap.empty) {
+        const matchingTeamDoc = _equipeAdminEventId
+            ? snap.docs.find(docSnap => docSnap.data().adminEventId === _equipeAdminEventId)
+            : snap.docs[0];
+        if (matchingTeamDoc) {
             // Time encontrado → ir direto para o step 2 (sem passar pelo card de "time existente")
-            const time = { id: snap.docs[0].id, ...snap.docs[0].data() };
+            const time = { id: matchingTeamDoc.id, ...matchingTeamDoc.data() };
             _equipeAtual = time;
             const ehCapitao = time.capitaoId === window.currentUser.uid;
             const codSection = document.getElementById('equipeCodigoSection');
@@ -12694,8 +12939,10 @@ function _mostrarTimeExistente(time) {
     if (!div) return;
     div.classList.remove('hidden');
     document.getElementById('equipeNomeExistente').textContent = time.nome;
-    const titulares = (time.membros || []).filter(m => m.role !== 'reserva').length;
-    document.getElementById('equipeMembrosExistente').textContent = `${titulares} de 4 titular${titulares !== 1 ? 'es' : ''} confirmado${titulares !== 1 ? 's' : ''}`;
+    const titulares = getEquipeMemberCount(time);
+    document.getElementById('equipeMembrosExistente').textContent = isFreeTrainingTeamEvent(time.adminEventId, { isFree: true })
+        ? `${titulares}/8 jogadores`
+        : `${titulares} de 4 titular${titulares !== 1 ? 'es' : ''} confirmado${titulares !== 1 ? 's' : ''}`;
     const badge = document.getElementById('equipeStatusBadge');
     if (time.status === 'completo') {
         badge.textContent = '✓ Completo';
@@ -12842,6 +13089,14 @@ window.confirmarCriarTime = async function() {
             phone,
             logoUrl: logoBase64,
             logoOriginalUrl,
+            ...(_equipeAdminEventId
+                ? {
+                    adminEventId: _equipeAdminEventId,
+                    ...(isFreeTrainingTeamEvent(_equipeAdminEventId, { isFree: true })
+                        ? { maxMembers: FREE_TRAINING_TEAM_MAX_MEMBERS }
+                        : {}),
+                }
+                : {}),
             capitaoId: window.currentUser.uid,
             capitaoNome: nomeUsuario,
             codigoConvite: codigo,
@@ -12889,9 +13144,16 @@ window.buscarPreviewTime = async function(codigo) {
         const preview = document.getElementById('equipePreviewConvite');
         if (snap.empty) { if (preview) preview.classList.add('hidden'); return; }
         const time = { id: snap.docs[0].id, ...snap.docs[0].data() };
+        if (_equipeAdminEventId && time.adminEventId !== _equipeAdminEventId) {
+            if (preview) preview.classList.add('hidden');
+            return;
+        }
         document.getElementById('equipeConviteNome').textContent = time.nome;
-        const count = (time.membros || []).filter(m => m.role !== 'reserva').length;
-        document.getElementById('equipeConviteMembros').textContent = `${count}/4 titulares · ${time.status === 'completo' ? 'Time completo' : 'Aguardando jogadores'}`;
+        const isFreeTeam = isFreeTrainingTeamEvent(time.adminEventId, { isFree: true });
+        const count = getEquipeMemberCount(time);
+        document.getElementById('equipeConviteMembros').textContent = isFreeTeam
+            ? `${count}/${FREE_TRAINING_TEAM_MAX_MEMBERS} jogadores · ${count >= FREE_TRAINING_TEAM_MAX_MEMBERS ? 'Time cheio' : count >= FREE_TRAINING_TEAM_MIN_MEMBERS ? 'Pronto para reservar' : 'Aguardando jogadores'}`
+            : `${count}/4 titulares · ${time.status === 'completo' ? 'Time completo' : 'Aguardando jogadores'}`;
         if (time.logoUrl) {
             const _elConv = document.getElementById('equipeConviteLogoPreview');
             if (_elConv) { _elConv.style.background = 'transparent'; _elConv.innerHTML = `<img src="${time.logoUrl}" class="w-full h-full object-contain rounded-lg p-0.5">`; }
@@ -12906,7 +13168,7 @@ window.confirmarEntrarTime = async function() {
     if (!window.currentUser) { showToast('error', 'Você precisa estar logado'); return; }
 
     try {
-        const { collection, query, where, getDocs, doc, updateDoc, arrayUnion } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const { collection, query, where, getDocs, doc, updateDoc, arrayUnion, runTransaction } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
         const db = window.firebaseDb;
         if (!db) throw new Error('Firebase não conectado');
 
@@ -12915,6 +13177,15 @@ window.confirmarEntrarTime = async function() {
 
         const timeDoc = snap.docs[0];
         const time = { id: timeDoc.id, ...timeDoc.data() };
+        const isFreeTeam = isFreeTrainingTeamEvent(_equipeAdminEventId, { isFree: true });
+        if (isFreeTeam && time.adminEventId !== _equipeAdminEventId) {
+            showToast('error', 'Este convite não pertence ao treino gratuito selecionado.');
+            return;
+        }
+        if (_equipeAdminEventId && time.adminEventId !== _equipeAdminEventId) {
+            showToast('error', 'Este convite não pertence a este evento.');
+            return;
+        }
 
         // Já é membro → ir direto para a sala
         if ((time.membrosUids || []).includes(window.currentUser.uid)) {
@@ -12926,23 +13197,48 @@ window.confirmarEntrarTime = async function() {
             return;
         }
 
-        // Verificar limite (4 titulares + 2 reservas = 6 máx)
-        if ((time.membrosUids || []).length >= 6) { showToast('error', 'Time já está cheio'); return; }
-
         const nomeUsuario = window.currentUserProfile?.name || window.currentUserProfile?.nickname || window.currentUser.displayName || 'Jogador';
-        const titulares = (time.membros || []).filter(m => m.role !== 'reserva').length;
-        const novoRole = titulares >= 4 ? 'reserva' : 'titular';
+        const novoMembro = {
+            uid: window.currentUser.uid,
+            nome: nomeUsuario,
+            role: isFreeTeam ? 'jogador' : (getEquipeMemberCount(time) >= 4 ? 'reserva' : 'titular'),
+            fotoUrl: window.currentUser.photoURL || null,
+            entradaEm: Date.now(),
+        };
 
-        const novoMembro = { uid: window.currentUser.uid, nome: nomeUsuario, role: novoRole, fotoUrl: window.currentUser.photoURL || null, entradaEm: Date.now() };
-        const novosTitulares = titulares + (novoRole !== 'reserva' ? 1 : 0);
-
-        await updateDoc(doc(db, 'teams', time.id), {
-            membros: arrayUnion(novoMembro),
-            membrosUids: arrayUnion(window.currentUser.uid),
-            status: novosTitulares >= 4 ? 'completo' : 'aguardando'
-        });
-
-        _equipeAtual = { ...time };
+        if (isFreeTeam) {
+            const teamRef = doc(db, 'teams', time.id);
+            _equipeAtual = await runTransaction(db, async transaction => {
+                const latestSnap = await transaction.get(teamRef);
+                if (!latestSnap.exists()) throw new Error('Esse time não existe mais.');
+                const latest = { id: latestSnap.id, ...latestSnap.data() };
+                if (latest.adminEventId !== _equipeAdminEventId) throw new Error('Este time pertence a outro evento.');
+                const currentUids = Array.isArray(latest.membrosUids) ? latest.membrosUids : [];
+                if (currentUids.includes(window.currentUser.uid)) return latest;
+                if (currentUids.length >= FREE_TRAINING_TEAM_MAX_MEMBERS) {
+                    throw new Error('O time já atingiu o limite de 8 jogadores.');
+                }
+                const nextUids = [...currentUids, window.currentUser.uid];
+                const nextMembers = [...(Array.isArray(latest.membros) ? latest.membros : []), novoMembro];
+                const nextStatus = nextUids.length >= FREE_TRAINING_TEAM_MIN_MEMBERS ? 'completo' : 'aguardando';
+                transaction.update(teamRef, {
+                    membros: nextMembers,
+                    membrosUids: nextUids,
+                    status: nextStatus,
+                });
+                return { ...latest, membros: nextMembers, membrosUids: nextUids, status: nextStatus };
+            });
+        } else {
+            const titulares = getEquipeMemberCount(time);
+            if ((time.membrosUids || []).length >= 6) { showToast('error', 'Time já está cheio'); return; }
+            const novosTitulares = titulares + (novoMembro.role !== 'reserva' ? 1 : 0);
+            await updateDoc(doc(db, 'teams', time.id), {
+                membros: arrayUnion(novoMembro),
+                membrosUids: arrayUnion(window.currentUser.uid),
+                status: novosTitulares >= 4 ? 'completo' : 'aguardando'
+            });
+            _equipeAtual = { ...time };
+        }
         document.getElementById('equipeCodigoSection').classList.add('hidden');
         await _iniciarEscutaTime(time.id);
         irParaStep(2);
@@ -13019,14 +13315,95 @@ async function _iniciarEscutaTime(teamId) {
 
 function _renderizarMembrosTime(time) {
     const membros = time.membros || [];
+    const isFreeTeam = isFreeTrainingTeamEvent(time.adminEventId, { isFree: true });
     const titulares = membros.filter(m => m.role !== 'reserva');
     const reservas = membros.filter(m => m.role === 'reserva');
     const ehCapitao = time.capitaoId === window.currentUser?.uid;
 
-    // Grid de titulares (4 slots)
     const grid = document.getElementById('equipeMembrosGrid');
     if (!grid) return;
     grid.innerHTML = '';
+
+    if (isFreeTeam) {
+        const membersTitle = document.getElementById('equipeMembrosTitulo');
+        if (membersTitle) membersTitle.textContent = 'Jogadores (4 a 8)';
+        for (let i = 0; i < FREE_TRAINING_TEAM_MAX_MEMBERS; i++) {
+            const member = membros[i];
+            if (member) {
+                const isCaptain = member.uid === time.capitaoId;
+                const removeButton = ehCapitao && !isCaptain
+                    ? `<button onclick="removerMembroTime('${member.uid}')" class="flex-shrink-0 w-5 h-5 rounded-full bg-red-100 hover:bg-red-200 text-red-500 flex items-center justify-center transition-colors" title="Remover jogador"><i class="fas fa-times text-xs"></i></button>`
+                    : '';
+                grid.innerHTML += `
+                    <div class="equipe-membro-card preenchido">
+                        <div class="equipe-avatar">${member.fotoUrl
+                            ? `<img src="${member.fotoUrl}" class="w-full h-full object-cover">`
+                            : `<span class="text-white font-black text-sm">${(member.nome || '?').charAt(0).toUpperCase()}</span>`}</div>
+                        <div class="equipe-membro-info flex-1 min-w-0">
+                            <p class="font-semibold text-gray-800 text-xs leading-tight truncate">${member.nome}</p>
+                            <p class="text-xs mt-0.5 font-semibold ${isCaptain ? 'text-indigo-500' : 'text-sky-500'}">${isCaptain ? '★ Capitão' : 'Jogador'}</p>
+                        </div>
+                        ${removeButton}
+                    </div>`;
+            } else {
+                grid.innerHTML += `
+                    <div class="equipe-membro-card vazio">
+                        <div class="equipe-avatar vazio"><i class="fas fa-user-plus text-gray-300 text-sm"></i></div>
+                        <div class="equipe-membro-info">
+                            <p class="text-xs text-gray-400 font-medium">Aguardando…</p>
+                            <p class="text-xs text-gray-300">Jogador ${i + 1}</p>
+                        </div>
+                    </div>`;
+            }
+        }
+
+        const reservasSection = document.getElementById('equipeReservasSection');
+        reservasSection?.classList.add('hidden');
+        const count = getEquipeMemberCount(time);
+        const contEl = document.getElementById('equipeContadorMembros');
+        if (contEl) contEl.textContent = `${count}/${FREE_TRAINING_TEAM_MAX_MEMBERS}`;
+        const statusEl = document.getElementById('equipeStatusTexto');
+        if (statusEl) {
+            statusEl.textContent = count >= FREE_TRAINING_TEAM_MAX_MEMBERS
+                ? 'Limite de 8 jogadores atingido'
+                : count >= FREE_TRAINING_TEAM_MIN_MEMBERS
+                    ? 'Mínimo atingido · já pode reservar'
+                    : `Faltam ${FREE_TRAINING_TEAM_MIN_MEMBERS - count} jogador${FREE_TRAINING_TEAM_MIN_MEMBERS - count !== 1 ? 'es' : ''}`;
+        }
+
+        const inviteSection = document.getElementById('equipeCodigoSection');
+        if (inviteSection) inviteSection.classList.toggle('hidden', !ehCapitao || count >= FREE_TRAINING_TEAM_MAX_MEMBERS);
+        const aguardando = document.getElementById('equipeAguardandoInfo');
+        const completo = document.getElementById('equipeCompletoInfo');
+        const btnConfirmar = document.getElementById('btnConfirmarInscricao');
+        if (count >= FREE_TRAINING_TEAM_MIN_MEMBERS) {
+            aguardando?.classList.add('hidden');
+            completo?.classList.remove('hidden');
+            const completeBadge = completo?.querySelector('.inline-flex');
+            if (completeBadge) completeBadge.innerHTML = '<i class="fas fa-check-circle text-green-500"></i>Equipe pronta para reservar';
+            if (btnConfirmar) {
+                btnConfirmar.style.display = ehCapitao ? '' : 'none';
+                btnConfirmar.innerHTML = '<i class="fas fa-shield-alt mr-2"></i>Escolher horário';
+            }
+        } else {
+            aguardando?.classList.remove('hidden');
+            completo?.classList.add('hidden');
+            if (btnConfirmar) btnConfirmar.style.display = 'none';
+        }
+        const btnApagar = document.getElementById('btnApagarTime');
+        const btnSair = document.getElementById('btnSairTime');
+        if (btnApagar) btnApagar.classList.toggle('hidden', !ehCapitao);
+        if (btnSair) btnSair.classList.toggle('hidden', ehCapitao);
+        return;
+    }
+
+    // Fluxo legado: 4 titulares e até 2 reservas.
+    const legacyMembersTitle = document.getElementById('equipeMembrosTitulo');
+    if (legacyMembersTitle) legacyMembersTitle.textContent = 'Titulares';
+    const legacyCompleteBadge = document.querySelector('#equipeCompletoInfo .inline-flex');
+    if (legacyCompleteBadge) legacyCompleteBadge.innerHTML = '<i class="fas fa-check-circle text-green-500"></i>Time Completo!';
+    const legacyConfirmButton = document.getElementById('btnConfirmarInscricao');
+    if (legacyConfirmButton) legacyConfirmButton.innerHTML = '<i class="fas fa-shield-alt mr-2"></i>Confirmar Inscrição do Time';
     for (let i = 0; i < 4; i++) {
         const m = titulares[i];
         if (m) {
@@ -13227,18 +13604,31 @@ async function _resizeLogoParaBase64(file) {
 window.copiarCodigo = function() {
     const codigo = document.getElementById('equipeCodigoDisplay')?.textContent?.trim();
     if (!codigo) return;
+    const isFreeTeam = isFreeTrainingTeamEvent(_equipeAdminEventId, { isFree: true });
+    const textToCopy = isFreeTeam ? buildFreeTrainingInviteUrl(codigo) : codigo;
     if (navigator.clipboard) {
-        navigator.clipboard.writeText(codigo).then(() => showToast('success', `Código ${codigo} copiado!`)).catch(() => _copiarFallback(codigo));
-    } else { _copiarFallback(codigo); }
+        navigator.clipboard.writeText(textToCopy)
+            .then(() => showToast('success', isFreeTeam ? 'Link do convite copiado!' : `Código ${codigo} copiado!`))
+            .catch(() => _copiarFallback(textToCopy, isFreeTeam ? 'Link do convite copiado!' : `Código ${codigo} copiado!`));
+    } else { _copiarFallback(textToCopy, isFreeTeam ? 'Link do convite copiado!' : `Código ${codigo} copiado!`); }
 };
 
-function _copiarFallback(texto) {
+function buildFreeTrainingInviteUrl(inviteCode) {
+    const url = new URL('./', window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('eventoGratuito', FREE_TRAINING_TEAM_EVENT_ID);
+    url.searchParams.set('convite', String(inviteCode || '').trim().toUpperCase());
+    return url.toString();
+}
+
+function _copiarFallback(texto, mensagemSucesso = `Código ${texto} copiado!`) {
     const el = document.createElement('textarea');
     el.value = texto;
     Object.assign(el.style, { position: 'fixed', opacity: '0' });
     document.body.appendChild(el);
     el.select();
-    try { document.execCommand('copy'); showToast('success', `Código ${texto} copiado!`); } catch (_) {}
+    try { document.execCommand('copy'); showToast('success', mensagemSucesso); } catch (_) {}
     document.body.removeChild(el);
 }
 
@@ -13246,18 +13636,38 @@ window.compartilharConvite = function() {
     const codigo = document.getElementById('equipeCodigoDisplay')?.textContent?.trim();
     const nome = _equipeAtual?.nome || 'Meu Time';
     const base = window.location.origin + window.location.pathname;
-    const link = `${base}?convite=${codigo}`;
-    const msg = `🎮 *${nome}* — XTreino Freitas\n\nEntrei no treino e preciso de você no time!\n\n🔑 Código: *${codigo}*\n🔗 Entre aqui: ${link}`;
+    const link = isFreeTrainingTeamEvent(_equipeAdminEventId, { isFree: true })
+        ? buildFreeTrainingInviteUrl(codigo)
+        : `${base}?convite=${codigo}`;
+    const msg = `🎮 *${nome}* — PLATAFORMA FREITAS\n\nEntrei no *TREINO GRATUITO* e preciso de você no Time!\n\n🔑 Código: *${codigo}*\n🔗 Entre aqui: ${link}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
 };
 
 window.confirmarInscricaoEquipe = function() {
     if (!_equipeAtual) { showToast('error', 'Nenhum time carregado'); return; }
-    const titulares = (_equipeAtual.membros || []).filter(m => m.role !== 'reserva').length;
-    if (titulares < 4) { showToast('warning', 'O time precisa de 4 titulares confirmados'); return; }
+    const isFreeTeam = isFreeTrainingTeamEvent(_equipeAdminEventId, { isFree: true });
+    const memberCount = getEquipeMemberCount(_equipeAtual);
+    if (isFreeTeam && _equipeAtual.adminEventId !== _equipeAdminEventId) {
+        showToast('error', 'Este time não pertence ao treino gratuito.');
+        return;
+    }
+    if (isFreeTeam && _equipeAtual.capitaoId !== window.currentUser?.uid) {
+        showToast('error', 'Somente o capitão pode inscrever o time.');
+        return;
+    }
+    if (isFreeTeam && (memberCount < FREE_TRAINING_TEAM_MIN_MEMBERS || memberCount > FREE_TRAINING_TEAM_MAX_MEMBERS)) {
+        showToast('warning', 'O time precisa ter de 4 a 8 jogadores para reservar.');
+        return;
+    }
+    if (!isFreeTeam && memberCount < 4) { showToast('warning', 'O time precisa de 4 titulares confirmados'); return; }
     fecharModalEquipe();
     showToast('success', `Time "${_equipeAtual.nome}" confirmado! Escolha o horário do treino.`);
     // Usar o evento dinâmico correto (_equipeSlotInfo) se disponível, senão fallback para xtreino-tokens
-    const eventoId = _equipeSlotInfo || 'xtreino-tokens';
-    if (typeof openScheduleModal === 'function') openScheduleModal(eventoId, { skipTeam: true });
+    const eventoId = isFreeTeam ? _equipeAdminEventId : (_equipeSlotInfo || 'xtreino-tokens');
+    if (typeof openScheduleModal === 'function') {
+        openScheduleModal(eventoId, {
+            skipTeam: true,
+            ...(isFreeTeam ? { adminEventId: _equipeAdminEventId } : {}),
+        });
+    }
 };
