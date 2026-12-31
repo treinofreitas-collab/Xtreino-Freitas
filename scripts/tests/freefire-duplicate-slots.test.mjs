@@ -3,7 +3,11 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { createRequire } from 'node:module';
 import { sumReadablePlayerKills } from '../../artifacts/xtreino/public/js/admin-freefire-scoring.mjs';
+
+const require = createRequire(import.meta.url);
+const sharedEvidence = require('../../netlify/shared/freefire-slot-evidence.js');
 
 const sources = [
   {
@@ -50,6 +54,7 @@ globalThis.testHelpers = {
 
   const context = {
     formatKillCount: value => Number.isInteger(value) ? String(value) : 'ilegível',
+    evaluateCurrentLobbySlotEvidence: sharedEvidence.evaluateCurrentLobbySlotEvidence,
   };
   vm.runInNewContext(code, context);
   return context.testHelpers;
@@ -205,8 +210,9 @@ for (const source of loaded) {
     }));
     const result = plain(resolveCurrentLobbyAssociations([placement], reads, [{ slot: 3, teamName: 'TIME FREITAS' }]));
 
-    assert.equal(result.placements[0].players[1].lobbyReserveInferred, undefined);
+    assert.notEqual(result.placements[0].players[1].lobbyReserveInferred, true);
     assert.equal(result.placements[0].players[1].lobbySlot, null);
+    assert.equal(result.placements[0].slot, null);
     assert.ok(result.placements[0].reviewFields.includes('players'));
     assert.match(result.placements[0].notes, /Menos de dois jogadores/);
   });
@@ -239,7 +245,7 @@ for (const source of loaded) {
     ];
     const result = plain(resolveCurrentLobbyAssociations([placement], reads, [{ slot: 3, teamName: 'TIME FREITAS' }]));
 
-    assert.equal(result.placements[0].players[2].lobbyReserveInferred, undefined);
+    assert.notEqual(result.placements[0].players[2].lobbyReserveInferred, true);
     assert.equal(result.placements[0].players[2].lobbySlot, null);
     assert.ok(result.placements[0].reviewFields.includes('players'));
     assert.match(result.placements[0].notes, /duas leituras independentes/);
@@ -271,7 +277,7 @@ for (const source of loaded) {
 
     assert.equal(result.placements[0].slot, null);
     assert.equal(result.placements[0].teamName, null);
-    assert.equal(result.placements[0].players[2].lobbyReserveInferred, undefined);
+    assert.notEqual(result.placements[0].players[2].lobbyReserveInferred, true);
     assert.ok(result.placements[0].reviewFields.includes('slot'));
     assert.match(result.placements[0].notes, /apontam para equipes diferentes/);
   });
@@ -507,6 +513,8 @@ for (const source of loaded) {
   test(`${source.name}: AI instructions forbid assigning a nickname to multiple teams`, () => {
     assert.match(source.text, /cada nick, normalizado sem diferença de maiúsculas, acentos ou símbolos decorativos, pode ser associado a somente uma equipe\/slot nesta queda/);
     assert.match(source.text, /Extraia primeiro lobbyRoster das três imagens atuais do lobby/);
+    assert.match(source.text, /pelo menos dois nicks diferentes/);
+    assert.match(source.text, /duas leituras independentes/);
     assert.match(source.text, /mantenha-o somente na colocação cujo slot corresponde ao lobby/);
     assert.match(source.text, /liste-o em unmatchedPlayers/);
   });

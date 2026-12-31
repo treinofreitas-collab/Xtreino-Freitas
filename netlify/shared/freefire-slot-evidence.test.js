@@ -16,18 +16,46 @@ function normalizeName(value) {
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function evidence(slot, ambiguous = false) {
-  return { slots: new Set(Array.isArray(slot) ? slot : [slot]), ambiguous };
+function evidence(slot, ambiguous = false, reads = [0, 1]) {
+  return { slots: new Set(Array.isArray(slot) ? slot : [slot]), reads: new Set(reads), ambiguous };
 }
 
-test("um nick único do lobby confirma o slot sem exigir outra leitura", () => {
-  const players = [{ name: "Alpha", lobbyPlayerKey: "alpha" }];
+test("dois nicks únicos confirmados em duas leituras independentes definem o slot", () => {
+  const players = [
+    { name: "Alpha", lobbyPlayerKey: "alpha" },
+    { name: "Bravo", lobbyPlayerKey: "bravo" },
+  ];
   const assessment = evaluateCurrentLobbySlotEvidence(
     players,
-    new Map([["alpha", evidence(12)]]),
+    new Map([["alpha", evidence(12)], ["bravo", evidence(12)]]),
     normalizeName,
   );
   assert.equal(assessment.slot, 12);
+});
+
+test("um único nick não define o slot mesmo quando aparece em duas leituras", () => {
+  const assessment = evaluateCurrentLobbySlotEvidence(
+    [{ name: "Alpha", lobbyPlayerKey: "alpha" }],
+    new Map([["alpha", evidence(12)]]),
+    normalizeName,
+  );
+  assert.equal(assessment.slot, null);
+});
+
+test("uma leitura não confirma o nick para associação automática", () => {
+  const assessment = evaluateCurrentLobbySlotEvidence(
+    [
+      { name: "Alpha", lobbyPlayerKey: "alpha" },
+      { name: "Bravo", lobbyPlayerKey: "bravo" },
+    ],
+    new Map([
+      ["alpha", evidence(12, false, [0])],
+      ["bravo", evidence(12, false, [0])],
+    ]),
+    normalizeName,
+  );
+  assert.equal(assessment.slot, null);
+  assert.equal(assessment.hasInsufficientEvidence, true);
 });
 
 test("associa ao nome completo um trecho de cinco caracteres do nick cortado", () => {

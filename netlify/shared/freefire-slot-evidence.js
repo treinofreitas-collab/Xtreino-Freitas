@@ -131,6 +131,7 @@ function evaluateCurrentLobbySlotEvidence(players, evidenceByPlayer, normalizePl
   const corroboratedPlayers = new Map();
   const corroboratedBySlot = new Map();
   let hasAmbiguousPlayer = false;
+  let hasInsufficientEvidence = false;
   for (const player of Array.isArray(players) ? players : []) {
     const key = getLobbyPlayerEvidenceKey(player, normalizePlayerName);
     const evidence = evidenceByPlayer.get(key);
@@ -144,6 +145,10 @@ function evaluateCurrentLobbySlotEvidence(players, evidenceByPlayer, normalizePl
       continue;
     }
     if (evidence.slots.size !== 1) continue;
+    if (!evidence.reads || evidence.reads.size < 2) {
+      hasInsufficientEvidence = true;
+      continue;
+    }
     const [slot] = evidence.slots;
     corroboratedPlayers.set(key, slot);
     const names = corroboratedBySlot.get(slot) || new Set();
@@ -151,7 +156,12 @@ function evaluateCurrentLobbySlotEvidence(players, evidenceByPlayer, normalizePl
     corroboratedBySlot.set(slot, names);
   }
   const supportedSlots = new Set(corroboratedBySlot.keys());
-  const slot = observedSlots.size === 1 && supportedSlots.size === 1 && !hasAmbiguousPlayer
+  const confirmedPlayerCount = [...corroboratedBySlot.values()]
+    .reduce((total, names) => total + names.size, 0);
+  const slot = observedSlots.size === 1 &&
+    supportedSlots.size === 1 &&
+    confirmedPlayerCount >= 2 &&
+    !hasAmbiguousPlayer
     ? [...supportedSlots][0]
     : null;
   return {
@@ -160,6 +170,7 @@ function evaluateCurrentLobbySlotEvidence(players, evidenceByPlayer, normalizePl
     corroboratedBySlot,
     supportedSlots,
     hasAmbiguousPlayer,
+    hasInsufficientEvidence,
     slot,
   };
 }

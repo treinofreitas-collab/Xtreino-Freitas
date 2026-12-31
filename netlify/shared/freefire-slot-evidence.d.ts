@@ -23,6 +23,7 @@ export interface CurrentLobbyPlayerEvidence {
   lobbyPlayerKey?: unknown;
   name?: unknown;
   slots: Set<number>;
+  reads: Set<number>;
   ambiguous: boolean;
 }
 
@@ -32,6 +33,7 @@ export interface CurrentLobbySlotAssessment {
   corroboratedBySlot: Map<number, Set<string>>;
   supportedSlots: Set<number>;
   hasAmbiguousPlayer: boolean;
+  hasInsufficientEvidence: boolean;
   slot: number | null;
 }
 

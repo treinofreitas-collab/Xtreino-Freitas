@@ -3922,8 +3922,8 @@ function renderPlacements(drop) {
   wrap.innerHTML = `
       ${needsSlotRuleNotice ? `<div class="ff-slot-rule-banner" role="note" aria-label="Regra anti-troca de equipes">
         <span class="ff-slot-rule-kicker">REGRA ANTI-TROCA</span>
-        <strong>1 nick único + coluna do slot validada</strong>
-        <span>Nome completo ou trecho cortado com 5+ caracteres pode confirmar o slot se identificar uma única pessoa no lobby. Slots ímpares ficam à esquerda e pares à direita. Se houver conflito, trecho ambíguo ou coluna inválida, escolha manualmente ou deixe “—” para zerar.</span>
+        <strong>2 jogadores únicos + 2 leituras independentes</strong>
+        <span>Cada jogador precisa aparecer no mesmo slot em duas leituras das imagens atuais. Slots ímpares ficam à esquerda e pares à direita. Se houver menos de dois jogadores confirmados, conflito ou dúvida na coluna, confira manualmente; a equipe não será associada automaticamente.</span>
       </div>` : ''}
       ${(!drop.reviewed && (low.length || unmatched.length || dataIssue || rosterChanged)) ? `<div class="ff-review-alert"><b>Conferência necessária</b><span>${esc(reviewSummary)}</span>
       ${unmatched.length ? `<small>Jogadores sem associação segura: ${unmatched.map(esc).join(' · ')}</small>` : ''}</div>` : `<div class="${drop.reviewed ? 'ff-clean-alert' : 'ff-review-alert'}"><b>${drop.reviewed ? 'Queda confirmada' : 'Revisão final'}</b><span>${esc(reviewSummary)}</span>
