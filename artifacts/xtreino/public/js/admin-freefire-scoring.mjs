@@ -2675,7 +2675,7 @@ export function getImageDropValidationIssue(drop, teams) {
     slots.add(slot);
     identifiedTeams += 1;
   }
-  if (identifiedTeams === 0) return 'Identifique pelo menos uma equipe nesta queda; as equipes ausentes ou sem identificação ficam zeradas.';
+  if (identifiedTeams === 0) return 'Associe pelo menos uma equipe a um slot para pontuar; linhas sem slot ficam zeradas.';
   return '';
 }
 function dropApprovalIssue(drop) {
@@ -3892,6 +3892,10 @@ function renderPlacements(drop) {
   }
   const low = drop.placements.filter(p => (p.reviewFields || []).length || p.confidence === 'low');
   const unmatched = drop.unmatchedPlayers || [];
+  const unassignedRows = drop.placements.filter(p => p.slot == null).length;
+  const needsSlotRuleNotice = !drop.reviewed && drop.placements.some(
+    placement => placement.slot == null || (placement.reviewFields || []).includes('slot'),
+  );
   const identifiedSlots = new Set(drop.placements
     .map(placement => Number(placement.slot))
     .filter(slot => Number.isInteger(slot) && slot >= 1 && slot <= 12));
@@ -3902,6 +3906,7 @@ function renderPlacements(drop) {
     drop.rosterFingerprint !== getOfficialRosterFingerprint(state.teams);
   const reviewDetails = [];
   if (low.length) reviewDetails.push(`${low.length} linha(s) precisam de conferência. Valores sem consenso ficam em branco.`);
+  if (unassignedRows) reviewDetails.push(`${unassignedRows} linha(s) sem slot seguro: selecione o slot manualmente ou deixe sem associação para ficar zerada.`);
   if (absentTeamCount === 1) reviewDetails.push('1 equipe ausente ou não identificada ficará zerada nesta queda.');
   else if (absentTeamCount > 1) reviewDetails.push(`${absentTeamCount} equipes ausentes ou não identificadas ficarão zeradas nesta queda.`);
   const reviewSummary = drop.reviewed
@@ -3915,6 +3920,11 @@ function renderPlacements(drop) {
           : 'As leituras automáticas concordam. Confira os dados identificados antes de confirmar.';
   const reviewAttemptIssue = drop.reviewAttemptIssue || '';
   wrap.innerHTML = `
+      ${needsSlotRuleNotice ? `<div class="ff-slot-rule-banner" role="note" aria-label="Regra anti-troca de equipes">
+        <span class="ff-slot-rule-kicker">REGRA ANTI-TROCA</span>
+        <strong>1 nick único + coluna do slot validada</strong>
+        <span>Nome completo ou trecho cortado com 5+ caracteres pode confirmar o slot se identificar uma única pessoa no lobby. Slots ímpares ficam à esquerda e pares à direita. Se houver conflito, trecho ambíguo ou coluna inválida, escolha manualmente ou deixe “—” para zerar.</span>
+      </div>` : ''}
       ${(!drop.reviewed && (low.length || unmatched.length || dataIssue || rosterChanged)) ? `<div class="ff-review-alert"><b>Conferência necessária</b><span>${esc(reviewSummary)}</span>
       ${unmatched.length ? `<small>Jogadores sem associação segura: ${unmatched.map(esc).join(' · ')}</small>` : ''}</div>` : `<div class="${drop.reviewed ? 'ff-clean-alert' : 'ff-review-alert'}"><b>${drop.reviewed ? 'Queda confirmada' : 'Revisão final'}</b><span>${esc(reviewSummary)}</span>
       ${unmatched.length ? `<small>Confira também os jogadores sem associação segura: ${unmatched.map(esc).join(' · ')}</small>` : ''}</div>`}
@@ -3925,7 +3935,8 @@ function renderPlacements(drop) {
           ${p.players?.length ? `<div class="ff-player-list">${p.players.map((player, playerIndex) => {
             const playerName = String(player.name || '').trim() || 'Jogador sem associação';
             const reserveLabel = player.lobbyReserveInferred ? '<small class="ff-reserve-label">Reserva associada pelo grupo</small>' : '';
-            return `<label class="ff-player-kill"><span>${esc(playerName)}${reserveLabel}</span><input data-edit-player-kills data-index="${i}" data-player-index="${playerIndex}" type="number" min="0" max="99" aria-label="Abates de ${esc(playerName)}" placeholder="?" value="${Number.isInteger(player.kills) ? esc(player.kills) : ''}" ${readOnly() || state.busy ? 'disabled' : ''}></label>`;
+            const partialMatchLabel = player.lobbyMatchType === 'partial' ? '<small class="ff-partial-match-label">Trecho do nick reconhecido</small>' : '';
+            return `<label class="ff-player-kill"><span>${esc(playerName)}${partialMatchLabel}${reserveLabel}</span><input data-edit-player-kills data-index="${i}" data-player-index="${playerIndex}" type="number" min="0" max="99" aria-label="Abates de ${esc(playerName)}" placeholder="?" value="${Number.isInteger(player.kills) ? esc(player.kills) : ''}" ${readOnly() || state.busy ? 'disabled' : ''}></label>`;
           }).join('')}</div>` : '<small class="ff-player-list">Jogadores não identificados</small>'}</td>
       <td><input data-edit="position" data-index="${i}" aria-label="Colocação" type="number" min="1" max="12" value="${esc(p.position)}" ${readOnly() || state.busy ? 'disabled' : ''}></td>
        <td><input data-kill-total="${i}" aria-label="Soma individual de abates" type="number" min="0" max="99" readonly placeholder="Sem leitura" value="${Number.isInteger(sumReadablePlayerKills(p.players)) ? esc(sumReadablePlayerKills(p.players)) : ''}"></td>

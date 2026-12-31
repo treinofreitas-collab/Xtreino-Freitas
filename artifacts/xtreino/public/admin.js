@@ -352,8 +352,8 @@ window.showWarningToast = function(message, title = 'Atenção') {
             'sectionRanking'],
     // GERENTE: tudo, EXCETO aba principal completa (KPIs, filtros, gráficos, pedidos, tokenStats)
     gerente: ['sectionUsers','sectionUsersManagement',
-              'sectionTokens','sectionCoupons','sectionCouponUsage','sectionAffiliates',
-               'sectionAffiliateSales','sectionAffiliatePayouts','sectionSellerCentral','sectionPasseBooyah',
+              'sectionTokens','sectionCoupons','sectionCouponUsage',
+              'sectionSellerCentral','sectionPasseBooyah',
               'sectionHighlights','sectionNews','sectionProducts','sectionEvents',
               'sectionShirtOrders','sectionSchedules','sectionEventLinks',
               'sectionAdminHistory','sectionFreefireScoring','sectionSpecLogos',
@@ -362,8 +362,8 @@ window.showWarningToast = function(message, title = 'Atenção') {
     designer: ['sectionHighlights','sectionNews','sectionProducts','sectionEvents'],
     // VENDEDOR: somente a Central de Vendedores
     vendedor: ['sectionSellerCentral'],
-    // ADMIN: somente o placar do Free Fire
-    admin: ['sectionFreefireScoring'],
+    // ADMIN: placar do Free Fire e ferramentas do Ranking
+    admin: ['sectionFreefireScoring','sectionRanking'],
     // STAFF: eventos
     staff: ['sectionEvents'],
     // MODERADOR: igual ao staff
@@ -568,7 +568,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
                '#sectionProducts','#sectionSpecLogos'],
     suporte:  ['#sectionTokens','#sectionShirtOrders'],
     streamer: ['#sectionSpecLogos', '.sidebar-link', '#btnLogout'],
-    admin:    ['#sectionFreefireScoring','.sidebar-link','#adminSidebarToggle','#btnLogout'],
+    admin:    ['#sectionFreefireScoring','#sectionRanking','.sidebar-link','#adminSidebarToggle','#btnLogout'],
   };
 
   function controlEditPermissions(userRole) {
@@ -2166,7 +2166,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
             'sectionFreefireScoring',
             document.querySelector('.sidebar-link[onclick*="sectionFreefireScoring"]')
           );
-          showToast('info', 'Seu acesso agora está limitado ao Placar Free Fire.', 'Permissão atualizada');
+          showToast('info', 'Seu acesso inclui o Placar Free Fire e o Ranking.', 'Permissão atualizada');
         } else if (window._activeAdminPage && window._activeAdminSection) {
           const targetLink = Array.from(document.querySelectorAll('.sidebar-link[data-page]')).find(link =>
             link.dataset.page === window._activeAdminPage
@@ -17755,7 +17755,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionFreefireScoring':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-freitas-art-exports-28')
+                    await import('./js/admin-freefire-scoring.mjs?v=freefire-slot-evidence-33')
                         .then(m => m.openFreefireScoringAdmin())
                         .catch(error => {
                             console.error('[Free Fire] Falha ao carregar o placar:', error);
@@ -17778,7 +17778,7 @@ window.loadPageData = async function(page, requestedSectionId) {
                         });
                     break;
                 case 'sectionRanking':
-                    await import('./js/admin-freefire-scoring.mjs?v=matchresult-freitas-art-exports-28')
+                    await import('./js/admin-freefire-scoring.mjs?v=freefire-slot-evidence-33')
                         .then(m => m.openFreefireRankingAdmin())
                         .catch(error => {
                             console.error('[Ranking] Falha ao carregar a seção:', error);

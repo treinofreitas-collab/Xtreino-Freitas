@@ -938,6 +938,10 @@ main.with-sidebar { padding-left: calc(var(--sidebar-w) + 1.5rem) !important; }
 .ff-workspace .ff-empty-mark { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border-radius:8px; background:#edf1e9; color:#88968e; font:500 .65rem 'DM Mono',monospace; }
 .ff-workspace .ff-empty-extraction b { font-size:.74rem; }
 .ff-workspace .ff-empty-extraction p { margin:.18rem 0 0; color:#84918a; font-size:.68rem; }
+.ff-workspace .ff-slot-rule-banner { display:grid; gap:.22rem; margin:0 0 .7rem; padding:.75rem .9rem; border:2px solid #e79b3b; border-left-width:6px; border-radius:9px; background:linear-gradient(110deg,#fff4d9 0%,#fff9eb 100%); color:#633b14; box-shadow:0 3px 12px rgba(143,89,29,.08); }
+.ff-workspace .ff-slot-rule-kicker { color:#9b5b17; font:700 .58rem 'DM Mono',monospace; letter-spacing:.1em; }
+.ff-workspace .ff-slot-rule-banner strong { font-size:.8rem; line-height:1.3; }
+.ff-workspace .ff-slot-rule-banner span:last-child { font-size:.68rem; line-height:1.45; }
 .ff-workspace .ff-review-alert, .ff-workspace .ff-clean-alert { display:grid; gap:.16rem; margin-bottom:.65rem; padding:.7rem .8rem; border-radius:8px; font-size:.7rem; }
 .ff-workspace .ff-review-alert { background:#fff3e6; border:1px solid #f2d1aa; color:#8c5826; }
 .ff-workspace .ff-review-alert small { margin-top:.2rem; color:#a06f3b; }
@@ -957,6 +961,7 @@ main.with-sidebar { padding-left: calc(var(--sidebar-w) + 1.5rem) !important; }
 .ff-workspace .ff-player-list { display:grid; gap:.18rem; max-width:200px; margin-top:.28rem; color:#8e9991; font-size:.57rem; line-height:1.35; white-space:normal; overflow-wrap:anywhere; }
 .ff-workspace .ff-player-kill { display:flex; align-items:center; justify-content:space-between; gap:.35rem; }
 .ff-workspace .ff-player-kill span { min-width:0; overflow-wrap:anywhere; }
+.ff-workspace .ff-partial-match-label { display:inline-block; margin-left:.25rem; color:#9b5b17; font-size:.52rem; font-weight:700; white-space:normal; }
 .ff-workspace .ff-reserve-label { display:block; color:#946116; font-size:.52rem; line-height:1.25; }
 .ff-workspace .ff-edit-table .ff-player-kill input { flex:0 0 48px; width:48px; min-width:48px; padding:.22rem .3rem; text-align:center; }
 .ff-workspace .ff-edit-table input[readonly] { background:#f2f5ef; color:#33443b; font-weight:700; }
@@ -2925,6 +2930,8 @@ html.kpis-enabled #sectionKPIs { display: grid !important; }
 .ff-workspace .ff-ranking-import-controls input[type="file"] { display:block; width:100%; color:#52635b; font:500 .68rem 'DM Sans',sans-serif; }
 .ff-workspace .ff-ranking-import-preview { min-height:38px; padding:.65rem .75rem; border:1px solid #dce3dc; border-radius:8px; background:#f8faf6; color:#586a61; font-size:.68rem; line-height:1.45; }
 .ff-workspace .ff-ranking-import-controls .ff-export-note { grid-column:1/-1; margin:.1rem 0 0; }
+.ff-workspace .ff-ranking-import-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; }
+.ff-workspace .ff-ranking-import-actions .ff-button { min-height:38px; white-space:nowrap; }
 .ff-workspace .ff-ranking-photo-panel { margin-bottom:1rem; }
 .ff-workspace .ff-ranking-photo-fields { display:grid; grid-template-columns:repeat(3,minmax(140px,1fr)); gap:.7rem; margin-bottom:.75rem; }
 .ff-workspace .ff-ranking-photo-fields .ff-field { gap:.32rem; font-size:.65rem; }
