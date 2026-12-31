@@ -3344,6 +3344,10 @@ function bookingLockEventTypes(eventType, eventConfig = {}) {
     if (isIntensivoFreitas) {
         types.push(eventConfig.name, eventConfig.label, eventConfig.title, 'intensivo-freitas', 'intensivo');
     }
+    // O painel grava as travas do Treino Gratuito pelo nome do evento, não pelo ID.
+    if (eventConfig.adminEventId === 'VZ12DUp0bGGrr9VX9Lsp') {
+        types.push(eventConfig.name, eventConfig.label);
+    }
     const isSoloLegacyEvent = String(eventConfig.urlSlug || '').trim().toLowerCase() === 'solo'
         && !eventConfig.eventType;
     if (isSoloLegacyEvent) {

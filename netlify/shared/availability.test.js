@@ -717,3 +717,23 @@ test("malformed three-digit lock hour does not accidentally block midnight", asy
   }), saturdayMidnightLiga);
   assert.equal(result.available, true);
 });
+
+test("Treino Gratuito honours locks saved under its displayed name", async () => {
+  const id = "VZ12DUp0bGGrr9VX9Lsp";
+  const name = "TREINO GRATUITO (TESTE)";
+  const event = { name, status: "Aberto", preco: 0, entrada: "GRÁTIS", vagas: 12 };
+  const body = { date: "2026-12-31", eventType: id, adminEventId: id, selectedTimes: ["15h"], numberOfTeams: 1 };
+  for (const lock of [
+    { "event_hour_locks/fixed": { eventType: name, hour: "15", locked: true } },
+    { "schedule_overrides/day": { date: body.date, eventType: name, hour: "15", locked: true } },
+    { [`event_global_locks/${name}`]: { locked: true } },
+  ]) {
+    const result = await checkAvailability(database({ [`adminEvents/${id}`]: event, ...lock }), body);
+    assert.equal(result.available, false, JSON.stringify(lock));
+  }
+  const other = await checkAvailability(database({
+    "adminEvents/other": event,
+    "event_hour_locks/fixed": { eventType: name, hour: "15", locked: true },
+  }), { ...body, eventType: "other", adminEventId: "other" });
+  assert.equal(other.available, true);
+});

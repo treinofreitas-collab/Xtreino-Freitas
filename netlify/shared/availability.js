@@ -1,6 +1,7 @@
 const UNAVAILABLE_MESSAGE = "Não foi possível confirmar as vagas agora. Nenhuma cobrança foi iniciada. Tente novamente.";
 const CAMP_SEASON_7_START_DATE = "2027-01-04";
 const CAMP_SEASON_8_START_DATE = "2027-01-25";
+const FREE_TRAINING_TEAM_EVENT_ID = "VZ12DUp0bGGrr9VX9Lsp";
 const ACTIVE_STATUSES = new Set(["paid", "confirmed", "approved", "lisagem_gratis"]);
 const DEFAULT_CAPACITIES = {
   "modo-liga": 15, acesso: 15, "camp-final": 2, "camp-freitas": 12,
@@ -209,6 +210,8 @@ async function checkAvailability(db, body) {
       ? [config?.name, config?.label, config?.title, "intensivo-freitas", "intensivo"]
       : []),
     ...(isSoloLegacyEvent ? [config?.name, config?.label, config?.title] : []),
+    // O painel grava as travas do Treino Gratuito pelo nome do evento, não pelo ID.
+    ...(adminEventId === FREE_TRAINING_TEAM_EVENT_ID ? [config?.name] : []),
   ].filter(Boolean))];
   const [registrations, overrides, hourLocks, globalLocks] = await Promise.all([
     db.collection("registrations").where("date", "==", date).where("eventType", "==", eventType).get(),

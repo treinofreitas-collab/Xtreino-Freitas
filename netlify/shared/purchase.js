@@ -252,6 +252,8 @@ async function eventPrice(db, registration, forcePay = false, reads = new Map())
     type,
     config?.eventType,
     legacySoloLockType,
+    // Treino Gratuito: o painel grava a trava pelo nome do evento.
+    adminEventId === "VZ12DUp0bGGrr9VX9Lsp" ? config?.name : "",
   ].filter(Boolean).map(lockTypeKey));
   const override = overrides.docs.map(d => d.data()).find(o => {
     const overrideType = o.eventType || o.event_type || "";
