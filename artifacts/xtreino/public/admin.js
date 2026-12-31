@@ -2360,7 +2360,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     const eventTypeKey = normalizeAdminEventKey(eventType);
     const fallback = [
       data.eventName, data.eventTitle, data.title, data.itemName, data.item, eventType,
-    ].map(value => String(value ?? '').trim()).find(value => {
+    ].map(value => String(value ?? '').replace(/\s*\(\d+ reserva\(s\)\)\s*$/i, '').trim()).find(value => {
       if (!value) return false;
       const key = normalizeAdminEventKey(value);
       return key !== eventTypeKey && !['venda', 'venda-de-produtos', 'evento', 'reserva', 'reserva-de-evento'].includes(key);
@@ -2923,7 +2923,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
     const paidStatuses = new Set(['paid', 'approved', 'confirmed']);
     const rows = [];
 
-    function addSale(data, amountValue, source, docId) {
+    function addSale(data, amountValue, source, docId, linkedCategoryName = '') {
       if (data.verifiedOnServer !== true || data.isFreeEvent === true) return;
       const status = String(data.status || '').toLowerCase();
       if (!paidStatuses.has(status)) return;
@@ -2949,7 +2949,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         ? formatAdminEventPurchaseLabel(data)
         : String(data.itemName || data.item || data.title || data.productName || data.description || 'Produto').trim();
       const categoryName = isEvent
-        ? resolveAdminEventName(data)
+        ? linkedCategoryName || resolveAdminEventName(data)
         : String(data.itemName || data.item || data.title || data.productName || data.description || 'Produto').trim();
       const paymentMethod = isTokenPayment
         ? 'tokens'
@@ -2986,6 +2986,9 @@ window.showWarningToast = function(message, title = 'Atenção') {
       const transactionKey = reference || `event-orders:${doc.id}`;
       if (seenEventReceiptRefs.has(transactionKey)) return;
       seenEventReceiptRefs.add(transactionKey);
+      const linked = reference && rows.find(
+        row => row.source === 'registrations' && row.transactionKey === reference,
+      );
       if (reference) {
         rows.forEach(row => {
           if (row.source === 'registrations' && row.transactionKey === reference) row.amount = 0;
@@ -2995,7 +2998,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
         ...receipt,
         externalReference: reference,
         verifiedOnServer: true,
-      }, receipt.amount ?? receipt.total, 'event-orders', doc.id);
+      }, receipt.amount ?? receipt.total, 'event-orders', doc.id, linked?.categoryName);
     });
     const associationRefs = new Set();
     associationOrdersSnap?.forEach(doc => {
@@ -3207,12 +3210,19 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
     // Recibos de evento são a fonte financeira preferencial; a inscrição
     // correspondente continua fornecendo a quantidade de vagas vendidas.
+    const registrationNames = new Map();
+    registrationsSnap?.forEach(doc => {
+      const data = doc.data() || {};
+      const reference = String(data.external_reference || data.externalRef || '').trim();
+      if (reference) registrationNames.set(reference, resolveAdminEventName(data, eventNameMap));
+    });
     ordersSnap?.forEach(doc => {
       const data = doc.data() || {};
       if (String(data.type || '').toLowerCase() !== 'event') return;
       const record = getRecord(data, 'event-orders', doc.id, data.amount ?? data.total);
       if (!record?.verified) return;
       if (record.reference) verifiedEventRefs.add(record.reference);
+      record.name = registrationNames.get(record.reference) || record.name;
       addPaymentRow(record);
       addProductRow(record, { quantity: 0, revenue: true });
     });
