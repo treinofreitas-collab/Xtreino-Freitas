@@ -13,6 +13,12 @@
   force = true
 
 [[redirects]]
+  from = "/gratuito"
+  to = "/evento.html?id=VZ12DUp0bGGrr9VX9Lsp"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/intensivo"
   to = "/evento.html?slug=intensivo"
   status = 200

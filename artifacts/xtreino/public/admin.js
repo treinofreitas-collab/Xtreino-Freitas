@@ -6137,7 +6137,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
       switchManageHourTab('confirmed');
       modal.classList.remove('hidden');
 
-      const { collection, query, where, getDocs, doc, deleteDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+      const { collection, query, where, getDocs, doc, getDoc, deleteDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
       const regs = collection(window.firebaseDb,'registrations');
       // Consultar somente a data selecionada; tipo, status e horário seguem sendo
       // filtrados localmente para preservar aliases sem exigir índice composto.
@@ -6250,11 +6250,28 @@ window.showWarningToast = function(message, title = 'Atenção') {
       let countConfirmed = 0, countPending = 0;
 
       let modoLigaExportLetterByRegistration = new Map();
+      const linkedTeamProfiles = new Map();
 
       // Função auxiliar para criar uma linha de time
       // posIdx: índice posicional (1-based) dentro do grupo ordenado — igual ao "ver detalhes > Inscritos"
       const makeRow = (d, r, isPending, isFreeManual, posIdx) => {
-        const _adminLogoUrl = r.teamLogoUrl || r.teamLogoThumb || null;
+        const linkedTeamProfile = r.teamId
+          ? linkedTeamProfiles.get(String(r.teamId))
+          : null;
+        const rawAdminLogoUrl = r.teamLogoUrl
+          || r.teamLogoThumb
+          || linkedTeamProfile?.logoUrl
+          || linkedTeamProfile?.logoOriginalUrl
+          || null;
+        const _adminLogoUrl = rawAdminLogoUrl
+          ? String(rawAdminLogoUrl).trim().replace(/[&<>"']/g, char => ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[char])
+          : null;
         const _isLigaRow = isModoLigaRegistration(r);
         const canEditModoLigaLogo = _isLigaRow
           && !isPending
@@ -6527,6 +6544,24 @@ window.showWarningToast = function(message, title = 'Atenção') {
         if (targetHH && regHH && targetHH !== regHH) return;
         _matchedDocs.push(d);
       });
+
+      const teamIdsNeedingLogo = [...new Set(_matchedDocs
+        .map(d => d.data())
+        .filter(registration => registration.teamId
+          && !registration.teamLogoUrl
+          && !registration.teamLogoThumb)
+        .map(registration => String(registration.teamId).trim())
+        .filter(Boolean))];
+      if (teamIdsNeedingLogo.length) {
+        await Promise.all(teamIdsNeedingLogo.map(async teamId => {
+          try {
+            const teamSnap = await getDoc(doc(window.firebaseDb, 'teams', teamId));
+            if (teamSnap.exists()) linkedTeamProfiles.set(teamId, teamSnap.data() || {});
+          } catch (error) {
+            console.warn('[Gerenciar] Não foi possível carregar o perfil vinculado para mostrar o logo do time.', error);
+          }
+        }));
+      }
 
       // Ordenar por tempo de chegada (createdAt) — posição sequencial global, igual ao painel bônus
       // Fallback: slotNumber quando createdAt ausente
@@ -14392,6 +14427,7 @@ function onEvtModoChange() {
 function openNewEventForm() {
     document.getElementById('evtEditId').value = '';
     document.getElementById('evtEditCategory').value = currentEventTab;
+    document.getElementById('evtOriginalEventType').value = '';
     document.getElementById('evtFormTitle').textContent = 'Novo Evento';
     document.getElementById('evtName').value = '';
     const evtEtNew = document.getElementById('evtEventType');
@@ -14417,6 +14453,7 @@ function openNewEventForm() {
 
 function cancelEventForm() {
     document.getElementById('evtEditId').value = '';
+    document.getElementById('evtOriginalEventType').value = '';
     document.getElementById('evtFormTitle').textContent = 'Novo Evento';
     document.getElementById('evtName').value = '';
     const evtEtCancel = document.getElementById('evtEventType');
@@ -14450,6 +14487,7 @@ function validateEventForm(category) {
     const modo = document.getElementById('evtModo').value;
     const vagas = parseInt(document.getElementById('evtVagas').value, 10);
     const urlType = document.getElementById('evtEventType')?.value || '';
+    const editId = document.getElementById('evtEditId')?.value || '';
     const tipo = document.getElementById('evtTipo')?.value || '';
 
     if (!name) return 'Informe o nome do evento.';
@@ -14459,6 +14497,9 @@ function validateEventForm(category) {
     }
     if (urlType === 'camp-season-8' && (category !== 'camp' || !isCampSeason8EventName(name))) {
         return 'A URL /camp-s8 só pode ser usada pelo evento Camp Season 8.';
+    }
+    if (urlType === 'free-training' && editId !== 'VZ12DUp0bGGrr9VX9Lsp') {
+        return 'A URL /gratuito é exclusiva do evento de Treino Gratuito por equipe.';
     }
     if (urlType === 'intensivo-freitas' && (category !== 'diario' || !isIntensivoFreitasEventName(name))) {
         return 'A URL /intensivo só pode ser usada pelo evento Intensivo Freitas na categoria Diário.';
@@ -14617,14 +14658,17 @@ async function saveEventForm() {
     const selectedUrlType = (document.getElementById('evtEventType')?.value || '').trim();
     const usesCampSeason7Url = selectedUrlType === 'camp-season-7';
     const usesCampSeason8Url = selectedUrlType === 'camp-season-8';
+    const usesFreeTrainingUrl = selectedUrlType === 'free-training';
     const usesIntensivoFreitasUrl = selectedUrlType === 'intensivo-freitas';
     const usesDiarioSoloUrl = selectedUrlType === 'diario-solo';
 
     const data = {
         category,
         name: document.getElementById('evtName').value.trim(),
-        eventType: (usesCampSeason7Url || usesCampSeason8Url) ? 'camp-freitas' : (usesIntensivoFreitasUrl || usesDiarioSoloUrl) ? null : (selectedUrlType || null),
-        urlSlug: usesCampSeason7Url ? 'camp-season-7' : usesCampSeason8Url ? 'camp-s8' : usesIntensivoFreitasUrl ? 'intensivo' : usesDiarioSoloUrl ? 'solo' : null,
+        eventType: usesFreeTrainingUrl
+            ? (document.getElementById('evtOriginalEventType')?.value || null)
+            : (usesCampSeason7Url || usesCampSeason8Url) ? 'camp-freitas' : (usesIntensivoFreitasUrl || usesDiarioSoloUrl) ? null : (selectedUrlType || null),
+        urlSlug: usesCampSeason7Url ? 'camp-season-7' : usesCampSeason8Url ? 'camp-s8' : usesFreeTrainingUrl ? 'gratuito' : usesIntensivoFreitasUrl ? 'intensivo' : usesDiarioSoloUrl ? 'solo' : null,
         tipo: document.getElementById('evtTipo').value,
         modo: document.getElementById('evtModo').value,
         formato: (document.getElementById('evtFormato')?.value || 'MISTO').toUpperCase(),
@@ -14754,7 +14798,9 @@ async function loadEventsList(category) {
             const statusCls = statusColors[ev.status] || 'bg-gray-100 text-gray-600';
             const dateStr = ev.eventDate ? new Date(ev.eventDate).toLocaleString('pt-BR') : '—';
             const gruposStr = category === 'camp' && ev.grupos ? `<span class="text-xs text-gray-500">Grupos: <b>${ev.grupos}</b></span>` : '';
-            const eventPageUrl = typeof ev.urlSlug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ev.urlSlug)
+            const eventPageUrl = d.id === 'VZ12DUp0bGGrr9VX9Lsp'
+                ? '/gratuito'
+                : typeof ev.urlSlug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ev.urlSlug)
                 ? `/${encodeURIComponent(ev.urlSlug)}`
                 : `evento.html?id=${encodeURIComponent(d.id)}`;
             return `<div class="bg-white border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -14806,6 +14852,7 @@ async function editEventItem(eventId) {
         const ev = snap.data();
 
         document.getElementById('evtEditId').value = eventId;
+        document.getElementById('evtOriginalEventType').value = ev.eventType || '';
         document.getElementById('evtFormTitle').textContent = 'Editar Evento';
         document.getElementById('evtName').value = ev.name || '';
         const evtEventTypeEl = document.getElementById('evtEventType');
@@ -14814,6 +14861,8 @@ async function editEventItem(eventId) {
                 evtEventTypeEl.value = 'camp-season-7';
             } else if (ev.urlSlug === 'camp-s8' || (ev.category === 'camp' && isCampSeason8EventName(ev.name))) {
                 evtEventTypeEl.value = 'camp-season-8';
+            } else if (ev.urlSlug === 'gratuito') {
+                evtEventTypeEl.value = 'free-training';
             } else if (ev.urlSlug === 'intensivo' || (ev.category === 'diario' && isIntensivoFreitasEventName(ev.name))) {
                 evtEventTypeEl.value = 'intensivo-freitas';
             } else if (ev.urlSlug === 'solo') {

@@ -25,6 +25,11 @@ export default defineConfig({
       server.middlewares.use((req, _res, next) => {
         const requestUrl = new URL(req.url || "/", "http://localhost");
         const slug = requestUrl.pathname.replace(/\/+$/, "").split("/").pop();
+        if (slug === "gratuito") {
+          req.url = "/evento.html?id=VZ12DUp0bGGrr9VX9Lsp";
+          next();
+          return;
+        }
         if (!new Set(["camp-season-7", "camp-s8", "intensivo", "solo"]).has(slug || "")) {
           next();
           return;

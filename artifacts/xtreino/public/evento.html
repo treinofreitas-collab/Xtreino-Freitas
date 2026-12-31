@@ -211,7 +211,10 @@ const _querySlug = _searchParams.get('slug') || (_uniquePathSlugs.has(_pathSlug)
 // Tipo resolvido — path tem prioridade
 const _resolvedEventType = _pathEventType || _queryEventType || null;
 // ID legado (doc ID ou hash) — mantido para retrocompatibilidade
-const eventId = _searchParams.get('id') || _rawHash || '';
+const _pathEventId = location.pathname.replace(/\/+$/, '') === '/gratuito'
+    ? 'VZ12DUp0bGGrr9VX9Lsp'
+    : '';
+const eventId = _searchParams.get('id') || _rawHash || _pathEventId;
 let _currentEventId = '';
 
 function showError(msg) {

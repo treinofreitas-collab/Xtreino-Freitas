@@ -11496,6 +11496,7 @@ const EVENT_URL_MAP = {
     'acesso':          '/acesso',
 };
 function _eventoUrl(eventType, docId, eventData) {
+    if (String(docId || '') === FREE_TRAINING_TEAM_EVENT_ID) return '/gratuito';
     const urlSlug = String(eventData?.urlSlug || '').trim();
     if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(urlSlug)) return '/' + encodeURIComponent(urlSlug);
     // Eventos dinâmicos sempre usam seu documento exato, evitando abrir outro evento do mesmo tipo.
