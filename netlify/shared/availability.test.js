@@ -640,6 +640,110 @@ test("dynamic-event locks stay scoped to the selected event ID", async () => {
   assert.equal(unrelated.available, true);
 });
 
+test("Treino Gratuito blocks the same team from registering twice in the same date and hour", async () => {
+  const eventId = "VZ12DUp0bGGrr9VX9Lsp";
+  const date = "2026-12-31";
+  const request = {
+    date,
+    eventType: eventId,
+    adminEventId: eventId,
+    selectedTimes: ["Quinta - 14h"],
+    numberOfTeams: 1,
+    teamCandidates: [{ name: "FLUXO (TESTE)", email: "captain@example.com", teamId: "team-fluxo" }],
+  };
+  const event = {
+    [`adminEvents/${eventId}`]: {
+      name: "TREINO GRATUITO (TESTE)", status: "Aberto", entrada: "GRÁTIS", vagas: 12,
+    },
+  };
+
+  const duplicate = await checkAvailability(database({
+    ...event,
+    "registrations/first-free-team-booking": {
+      date,
+      eventType: eventId,
+      adminEventId: eventId,
+      teamId: "team-fluxo",
+      teamName: "FLUXO (TESTE)",
+      schedule: "Quinta - 14h",
+      status: "pending",
+      isFreeEvent: true,
+      freeParticipationStatus: "confirmed",
+    },
+  }), request);
+  assert.equal(duplicate.available, false);
+  assert.equal(duplicate.reason, "duplicate_team");
+  assert.equal(duplicate.availabilityByHour["14"], false);
+  assert.match(duplicate.message, /já está inscrito neste horário/);
+
+  const otherHour = await checkAvailability(database({
+    ...event,
+    "registrations/first-free-team-booking": {
+      date,
+      eventType: eventId,
+      adminEventId: eventId,
+      teamId: "team-fluxo",
+      teamName: "FLUXO (TESTE)",
+      schedule: "Quinta - 14h",
+      status: "confirmed",
+      isFreeEvent: true,
+    },
+  }), { ...request, selectedTimes: ["Quinta - 15h"] });
+  assert.equal(otherHour.available, true);
+
+  const otherTeam = await checkAvailability(database({
+    ...event,
+    "registrations/first-free-team-booking": {
+      date,
+      eventType: eventId,
+      adminEventId: eventId,
+      teamId: "team-fluxo",
+      teamName: "FLUXO (TESTE)",
+      schedule: "Quinta - 14h",
+      status: "confirmed",
+      isFreeEvent: true,
+    },
+  }), {
+    ...request,
+    teamCandidates: [{ name: "FLUXO (TESTE)", email: "captain@example.com", teamId: "another-team" }],
+  });
+  assert.equal(otherTeam.available, true);
+
+  const otherEvent = await checkAvailability(database({
+    ...event,
+    "adminEvents/other-event": {
+      name: "TREINO GRATUITO (TESTE)", status: "Aberto", entrada: "GRÁTIS", vagas: 12,
+    },
+    "registrations/other-event-booking": {
+      date,
+      eventType: "other-event",
+      adminEventId: "other-event",
+      teamId: "team-fluxo",
+      teamName: "FLUXO (TESTE)",
+      schedule: "Quinta - 14h",
+      status: "confirmed",
+      isFreeEvent: true,
+    },
+  }), request);
+  assert.equal(otherEvent.available, true);
+});
+
+test("Treino Gratuito requires the stable team ID for a booking availability check", async () => {
+  const eventId = "VZ12DUp0bGGrr9VX9Lsp";
+  await assert.rejects(checkAvailability(database({
+    [`adminEvents/${eventId}`]: {
+      name: "TREINO GRATUITO (TESTE)", status: "Aberto", entrada: "GRÁTIS", vagas: 12,
+    },
+  }), {
+    date: "2026-12-31",
+    eventType: eventId,
+    adminEventId: eventId,
+    selectedTimes: ["14h"],
+    numberOfTeams: 1,
+    teamCandidates: [{ name: "FLUXO (TESTE)", email: "captain@example.com" }],
+  }), /time para confirmar a inscrição/);
+});
+
 test("midnight locks stored as numeric zero are interpreted as 00:00", async () => {
   const lockedEventHour = await checkAvailability(database({
     "adminEvents/modo-liga": { eventType: "modo-liga", status: "Aberto", vagas: 15 },
@@ -722,7 +826,14 @@ test("Treino Gratuito honours locks saved under its displayed name", async () =>
   const id = "VZ12DUp0bGGrr9VX9Lsp";
   const name = "TREINO GRATUITO (TESTE)";
   const event = { name, status: "Aberto", preco: 0, entrada: "GRÁTIS", vagas: 12 };
-  const body = { date: "2026-12-31", eventType: id, adminEventId: id, selectedTimes: ["15h"], numberOfTeams: 1 };
+  const body = {
+    date: "2026-12-31",
+    eventType: id,
+    adminEventId: id,
+    selectedTimes: ["15h"],
+    numberOfTeams: 1,
+    teamCandidates: [{ name: "FLUXO (TESTE)", email: "captain@example.com", teamId: "team-fluxo" }],
+  };
   for (const lock of [
     { "event_hour_locks/fixed": { eventType: name, hour: "15", locked: true } },
     { "schedule_overrides/day": { date: body.date, eventType: name, hour: "15", locked: true } },

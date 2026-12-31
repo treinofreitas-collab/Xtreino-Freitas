@@ -149,11 +149,17 @@ function validateRequest(body) {
     }
     const name = candidate.name == null ? "" : candidate.name;
     const email = candidate.email == null ? "" : candidate.email;
+    const teamId = candidate.teamId == null ? "" : candidate.teamId;
     if (typeof name !== "string" || name.length > 120
-        || typeof email !== "string" || email.length > 254) {
+        || typeof email !== "string" || email.length > 254
+        || typeof teamId !== "string" || teamId.length > 128 || teamId.includes("/")) {
       invalid("Dados de time inválidos.");
     }
-    return { name: name.trim(), email: email.trim().toLowerCase() };
+    return {
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      ...(teamId.trim() ? { teamId: teamId.trim() } : {}),
+    };
   });
   if (availabilitySnapshot && (numberOfTeams !== 1 || teamCandidates.length > 0)) {
     invalid("Consulta de disponibilidade inválida.");
@@ -202,6 +208,14 @@ async function checkAvailability(db, body) {
   const isSoloEvent = String(config?.urlSlug || "").trim().replace(/^\/+/, "").toLowerCase() === "solo";
   const isIntensivo = isIntensivoFreitas(config);
   const isSoloLegacyEvent = isSoloEvent && !config?.eventType;
+  const configuredPrice = config?.price ?? config?.preco;
+  const isFreeTrainingTeamEvent = adminEventId === FREE_TRAINING_TEAM_EVENT_ID
+    && (config?.isFree === true || config?.entrada === "GRÁTIS"
+      || (configuredPrice != null && Number(configuredPrice) === 0));
+  if (isFreeTrainingTeamEvent && !availabilitySnapshot
+      && (numberOfTeams !== 1 || teamCandidates.length !== 1 || !teamCandidates[0].teamId)) {
+    invalid("Não foi possível identificar o time para confirmar a inscrição.");
+  }
   const types = [...new Set([
     eventType,
     adminEventId,
@@ -233,6 +247,9 @@ async function checkAvailability(db, body) {
   const maxSlotsByHour = Object.fromEntries(hours.map(hour => [String(hour).padStart(2, "0"), 0]));
   const occupiedByHour = Object.fromEntries(hours.map(hour => [String(hour).padStart(2, "0"), 0]));
   const duplicateCounts = teamCandidates.map(() =>
+    Object.fromEntries(hours.map(hour => [String(hour).padStart(2, "0"), 0])),
+  );
+  const duplicateFreeTeamCounts = teamCandidates.map(() =>
     Object.fromEntries(hours.map(hour => [String(hour).padStart(2, "0"), 0])),
   );
   for (const doc of registrations.docs) {
@@ -271,10 +288,22 @@ async function checkAvailability(db, body) {
         }
       });
     }
+    if (isFreeTrainingTeamEvent && ["pending", "paid", "confirmed", "approved", "lisagem_gratis"]
+        .includes(String(record.status || "").toLowerCase())) {
+      teamCandidates.forEach((candidate, index) => {
+        if (!candidate.teamId) return;
+        const registrationTeamEmail = String(record.teamEmail || record.email || "").trim().toLowerCase();
+        const matchesTeam = record.teamId
+          ? String(record.teamId) === candidate.teamId
+          : normalizedTeamName(candidate.name) === teamName && candidate.email === registrationTeamEmail;
+        if (matchesTeam) duplicateFreeTeamCounts[index][hourKey] += 1;
+      });
+    }
   }
 
   const availabilityByHour = {};
   let unavailableMessage = globalLocked ? "Este evento está temporariamente suspenso." : "";
+  let duplicateTeamConflict = false;
   for (const hour of hours) {
     const hourKey = String(hour).padStart(2, "0");
     if (globalLocked) {
@@ -291,6 +320,13 @@ async function checkAvailability(db, body) {
     if (locked || relevantOverrides.some(record => record.locked === true)) {
       availabilityByHour[hourKey] = false;
       unavailableMessage ||= `O horário ${hour}h está bloqueado pelo administrador.`;
+      continue;
+    }
+    if (isFreeTrainingTeamEvent
+        && duplicateFreeTeamCounts.some(counts => counts[hourKey] > 0)) {
+      duplicateTeamConflict = true;
+      availabilityByHour[hourKey] = false;
+      unavailableMessage ||= "Este time já está inscrito neste horário do Treino Gratuito. Escolha outro horário.";
       continue;
     }
     let defaultCapacity = DEFAULT_CAPACITIES[canonicalType] || 12;
@@ -312,6 +348,7 @@ async function checkAvailability(db, body) {
   const available = Object.values(availabilityByHour).every(Boolean);
   return {
     available,
+    ...(duplicateTeamConflict ? { reason: "duplicate_team" } : {}),
     availabilityByHour,
     ...(unavailableMessage ? { message: unavailableMessage } : {}),
     allocation: { slotCountsByHour, maxSlotsByHour, occupiedByHour, duplicateCounts },

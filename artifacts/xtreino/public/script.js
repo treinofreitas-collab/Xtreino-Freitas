@@ -6350,6 +6350,7 @@ async function checkMultipleSlotAvailability(date, selectedTimes, eventType, num
     }
 
     // Verificação no servidor, antes de criar reservas ou iniciar qualquer cobrança.
+    const adminEventId = document.getElementById('scheduleModal')?.dataset?.adminEventId || null;
     const _ctrl = new AbortController();
     const _tid = setTimeout(() => _ctrl.abort(), 15000);
     let response;
@@ -6364,9 +6365,12 @@ async function checkMultipleSlotAvailability(date, selectedTimes, eventType, num
           numberOfTeams: Number(numberOfTeams || 1),
           teamCandidates: Array.isArray(teamCandidates) ? teamCandidates.map(team => ({
             name: String(team?.name || '').trim(),
-            email: String(team?.email || '').trim().toLowerCase()
+            email: String(team?.email || '').trim().toLowerCase(),
+            ...(adminEventId === FREE_TRAINING_TEAM_EVENT_ID && (team?.teamId || team?.id)
+              ? { teamId: String(team.teamId || team.id) }
+              : {})
           })) : [],
-          adminEventId: document.getElementById('scheduleModal')?.dataset?.adminEventId || null,
+          adminEventId,
           ...(options?.availabilitySnapshot === true ? { availabilitySnapshot: true } : {})
         }),
         signal: _ctrl.signal
@@ -9576,7 +9580,7 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
         await waitForFirebase(3000);
         if (!window.firebaseReady || !window.firebaseDb) throw new Error('Não foi possível conectar ao banco de dados. Verifique sua internet e tente novamente.');
 
-        const { collection, addDoc, serverTimestamp, doc, getDoc } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const { collection, addDoc, serverTimestamp, doc, getDoc, runTransaction } = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
 
         let bookingTeam = _equipeAtual;
         if (isFreeTeamBooking) {
@@ -9632,7 +9636,11 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
         for (const date of dates) {
             const selectedSchedules = timesByDate[date] || [];
             const availability = await checkMultipleSlotAvailability(date, selectedSchedules, rawEventType, teamsData.length, teamsData);
-            if (!availability.available) throw new Error(availability.message || 'Não foi possível confirmar as vagas.');
+            if (!availability.available) {
+                const error = new Error(availability.message || 'Não foi possível confirmar as vagas.');
+                if (availability.reason === 'duplicate_team') error.code = 'free-training-duplicate';
+                throw error;
+            }
             allocationByDate[date] = availability.allocation;
         }
 
@@ -9706,7 +9714,7 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
                     }
 
                     try {
-                        await addDoc(collection(window.firebaseDb, 'registrations'), {
+                        const registrationData = {
                             userId: window.firebaseAuth.currentUser.uid,
                             teamName: team.name,
                             leaderName: window.currentUserProfile?.name || team.name,
@@ -9744,8 +9752,31 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
                             } : {}),
                             ...(overrideStatus === 'lisagem_gratis' ? { lisagemGratis: true } : {}),
                             isLiga,
-                        });
+                        };
+                        if (isFreeTeamBooking) {
+                            const hourMatch = String(schedKey).match(/(\d{1,2})(?:\s*h|\s*:|$)/i);
+                            const hourKey = hourMatch
+                                ? String(parseInt(hourMatch[1], 10)).padStart(2, '0')
+                                : '';
+                            if (!bookingTeam?.id || !hourKey) {
+                                throw new Error('Não foi possível identificar o time ou horário para impedir uma inscrição duplicada.');
+                            }
+                            const registrationId = `free-training-team-${encodeURIComponent(bookingTeam.id)}-${d}-${hourKey}`;
+                            const registrationRef = doc(window.firebaseDb, 'registrations', registrationId);
+                            await runTransaction(window.firebaseDb, async transaction => {
+                                const existing = await transaction.get(registrationRef);
+                                if (existing.exists()) {
+                                    const duplicateError = new Error('Este time já está inscrito neste horário do Treino Gratuito. Escolha outro horário.');
+                                    duplicateError.code = 'free-training-duplicate';
+                                    throw duplicateError;
+                                }
+                                transaction.set(registrationRef, registrationData);
+                            });
+                        } else {
+                            await addDoc(collection(window.firebaseDb, 'registrations'), registrationData);
+                        }
                     } catch (addErr) {
+                        if (addErr?.code === 'free-training-duplicate') throw addErr;
                         const msg = addErr?.code === 'permission-denied'
                             ? `Permissão negada pelo banco de dados ao salvar inscrição grátis.\nCódigo: ${addErr.code}\nHorário: ${schedKey} | Data: ${d} | Tipo: ${rawEventType}`
                             : `Erro ao salvar inscrição: ${addErr?.message || addErr}`;
@@ -9785,7 +9816,9 @@ async function handleFreeEventRegistration(rawEventType, cfg, teamsData, datesTo
 
     } catch (err) {
         console.error('Erro ao registrar inscrição gratuita:', err);
-        alert('Erro ao confirmar inscrição. Tente novamente.');
+        alert(err?.code === 'free-training-duplicate'
+            ? err.message
+            : 'Erro ao confirmar inscrição. Tente novamente.');
     }
 }
 

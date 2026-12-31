@@ -8,11 +8,16 @@ const source = fs.readFileSync(path.resolve(__dirname, "../../artifacts/xtreino/
 const start = source.indexOf("function getAvailabilityFailureMessage(");
 const end = source.indexOf("async function updateOccupiedAndRefreshButtons(", start);
 assert.ok(start >= 0 && end > start);
-function checkWith(fetch) {
+function checkWith(fetch, adminEventId = null) {
   const context = vm.createContext({
     authenticatedPaymentFetch: fetch, AbortController, setTimeout, clearTimeout, logError: () => {},
+    FREE_TRAINING_TEAM_EVENT_ID: "VZ12DUp0bGGrr9VX9Lsp",
     getAvailabilityFailureMessage: () => "Não foi possível confirmar as vagas. Nenhuma cobrança foi iniciada. Tente novamente.",
-    document: { getElementById: () => null },
+    document: {
+      getElementById: id => id === "scheduleModal" && adminEventId
+        ? { dataset: { adminEventId } }
+        : null,
+    },
   });
   vm.runInContext(source.slice(start, end), context);
   return context.checkMultipleSlotAvailability;
@@ -83,6 +88,36 @@ test("client accepts only a complete server allocation snapshot", async () => {
     }),
   }));
   assert.equal((await missingCounts(...args)).available, false);
+});
+
+test("Treino Gratuito sends the stable team ID for duplicate checks", async () => {
+  const eventId = "VZ12DUp0bGGrr9VX9Lsp";
+  const check = checkWith(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.adminEventId, eventId);
+    assert.deepEqual(body.teamCandidates, [{
+      name: "FLUXO (TESTE)",
+      email: "captain@example.com",
+      teamId: "team-fluxo",
+    }]);
+    return {
+      ok: true,
+      json: async () => ({
+        available: true,
+        allocation: {
+          slotCountsByHour: { "14": 0 },
+          maxSlotsByHour: { "14": 0 },
+          duplicateCounts: [{ "14": 0 }],
+        },
+      }),
+    };
+  }, eventId);
+  const result = await check("2026-12-31", ["Quinta - 14h"], eventId, 1, [{
+    id: "team-fluxo",
+    name: "FLUXO (TESTE)",
+    email: "captain@example.com",
+  }]);
+  assert.equal(result.available, true);
 });
 
 test("invalid client input never starts the request", async () => {
