@@ -1319,6 +1319,10 @@ async function requestWithdrawal(db, uid, body) {
   if (!Number.isInteger(amountCents) || amountCents <= 0) fail("Informe um valor de saque válido.");
   if (amountCents < MIN_WITHDRAWAL_CENTS) fail("O saque mínimo é de R$ 30,00.", 409);
   const pixKey = safeText(body.pixKey || profile.pixKey, 140, "Chave Pix", { required: true });
+  const pixKeyType = String(body.pixKeyType || "").trim();
+  if (!new Set(["phone", "cpf", "random", "email"]).has(pixKeyType)) {
+    fail("Selecione um tipo válido para a chave Pix.");
+  }
   const admin = getAdmin();
   const walletRef = db.collection("seller_wallets").doc(uid);
   const withdrawalRef = db.collection("seller_withdrawals").doc(`withdraw_${crypto.randomUUID()}`);
@@ -1348,11 +1352,13 @@ async function requestWithdrawal(db, uid, body) {
       sellerName: profileData.name || "",
       amountCents,
       pixKey,
+      pixKeyType,
       status: "requested",
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     transaction.set(db.collection("seller_profiles").doc(uid), {
       pixKey,
+      pixKeyType,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
     transaction.create(ledgerRef, {

@@ -872,18 +872,18 @@ test("withdrawals require at least R$30 and reserve available balance", async ()
   });
   await assert.rejects(
     sellerCentralAction(database, "vendor-a", {
-      action: "request-withdrawal", amount: 29.99, pixKey: "seller-key",
+      action: "request-withdrawal", amount: 29.99, pixKey: "seller-key", pixKeyType: "email",
     }),
     error => error.statusCode === 409 && /mínimo.*30,00/.test(error.message),
   );
   await assert.rejects(
     sellerCentralAction(database, "vendor-a", {
-      action: "request-withdrawal", amount: 50.01, pixKey: "seller-key",
+      action: "request-withdrawal", amount: 50.01, pixKey: "seller-key", pixKeyType: "email",
     }),
     error => error.statusCode === 409,
   );
   const result = await sellerCentralAction(database, "vendor-a", {
-    action: "request-withdrawal", amount: 30, pixKey: "seller-key",
+    action: "request-withdrawal", amount: 30, pixKey: "seller-key", pixKeyType: "random",
   });
   assert.equal(result.status, "requested");
   assert.equal(database.read("seller_wallets/vendor-a").availableCents, 2000);
@@ -891,6 +891,29 @@ test("withdrawals require at least R$30 and reserve available balance", async ()
   const withdrawal = database.read(`seller_withdrawals/${result.withdrawalId}`);
   assert.equal(withdrawal.amountCents, 3000);
   assert.equal(withdrawal.status, "requested");
+  assert.equal(withdrawal.pixKeyType, "random");
+  assert.equal(database.read("seller_profiles/vendor-a").pixKeyType, "random");
+});
+
+test("withdrawals reject missing or unsupported Pix key types", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    "seller_wallets/vendor-a": {
+      pendingCents: 0, availableCents: 5000, processingCents: 0, paidCents: 0, refundDebtCents: 0,
+    },
+  });
+  for (const pixKeyType of ["", "cnpj", "unknown"]) {
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", {
+        action: "request-withdrawal",
+        amount: 30,
+        pixKey: "seller-key",
+        pixKeyType,
+      }),
+      error => error.statusCode === 400 && /tipo válido/.test(error.message),
+    );
+  }
 });
 
 test("administrators configure seller access with an audit record and register manual payouts", async () => {

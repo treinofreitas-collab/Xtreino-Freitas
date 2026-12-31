@@ -125,6 +125,22 @@ test('saque da Central exige R$ 30 e não pede liberação manual de comissão',
     assert.doesNotMatch(source, /releaseSellerCommission|admin-release-commission/);
 });
 
+test('saque da Central pede e salva o tipo da chave Pix', () => {
+    assert.match(adminPageSource, /id="sellerPixKeyType" required/);
+    for (const [value, label] of [
+        ['phone', 'Telefone'],
+        ['cpf', 'CPF'],
+        ['random', 'Chave aleatória'],
+        ['email', 'E-mail'],
+    ]) {
+        assert.match(adminPageSource, new RegExp(`<option value="${value}">${label}<\\/option>`));
+    }
+    assert.match(source, /pixKeyType: document\.getElementById\('sellerPixKeyType'\)\.value/);
+    assert.match(source, /sellerPixKeyTypeLabel\(withdrawal\.pixKeyType\)/);
+    assert.match(sellerCentralSource, /new Set\(\["phone", "cpf", "random", "email"\]\)/);
+    assert.match(sellerCentralSource, /pixKeyType,\s*status: "requested"/);
+});
+
 test('venda de vendedor agrupa itens em uma cobrança e consulta horários para cada um', () => {
     assert.doesNotMatch(adminPageSource, /sellerFulfillmentSelect|Como a inscrição será concluída/);
     assert.match(adminPageSource, /id="sellerTeamName"[^>]*autocomplete="organization"/);

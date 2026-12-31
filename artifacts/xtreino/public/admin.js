@@ -15902,6 +15902,16 @@ function sellerCentralLabel(status) {
     return labels[status] || status || '—';
 }
 
+function sellerPixKeyTypeLabel(type) {
+    const labels = {
+        phone: 'Telefone',
+        cpf: 'CPF',
+        random: 'Chave aleatória',
+        email: 'E-mail',
+    };
+    return Object.prototype.hasOwnProperty.call(labels, type) ? labels[type] : 'Tipo não informado';
+}
+
 function sellerCentralNotice(message, type = 'info') {
     const element = document.getElementById('sellerCentralStatus');
     if (!element) return;
@@ -16967,6 +16977,8 @@ function renderSellerSelfPanel() {
         sellerCentralMoney(orders.reduce((sum, order) => sum + (Number(order.amountCents) || 0), 0));
     const pixKey = document.getElementById('sellerPixKey');
     if (pixKey && !pixKey.value) pixKey.value = profile.pixKey || '';
+    const pixKeyType = document.getElementById('sellerPixKeyType');
+    if (pixKeyType && !pixKeyType.value) pixKeyType.value = profile.pixKeyType || '';
 
     const commissionByOrder = new Map(commissions.map(commission => [commission.orderId, commission]));
     const filter = document.getElementById('sellerSalesStatusFilter')?.value || 'all';
@@ -17207,7 +17219,7 @@ function renderSellerAdminPanel() {
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(withdrawal.createdAt))}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerNames.get(withdrawal.sellerUid) || withdrawal.sellerUid)}</td>
                 <td class="py-2 px-2">${sellerCentralMoney(withdrawal.amountCents)}</td>
-                <td class="py-2 px-2 break-all">${sellerCentralEscape(withdrawal.pixKey)}</td>
+                <td class="py-2 px-2 break-all">${sellerCentralEscape(withdrawal.pixKey)}<div class="text-xs text-gray-400">${sellerCentralEscape(sellerPixKeyTypeLabel(withdrawal.pixKeyType))}</div></td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(withdrawal.status))}${withdrawal.transactionId ? `<div class="text-gray-400">${sellerCentralEscape(withdrawal.transactionId)}</div>` : ''}</td>
                 <td class="py-2 px-2"><div class="flex min-w-[230px] gap-1">
                     <select data-status class="min-w-24 rounded border border-gray-300 px-1 py-1" aria-label="Novo status do saque">
@@ -17571,6 +17583,7 @@ async function bindSellerCentralForms() {
                 const result = await sellerCentralRequest('request-withdrawal', {
                     amount,
                     pixKey: document.getElementById('sellerPixKey').value.trim(),
+                    pixKeyType: document.getElementById('sellerPixKeyType').value,
                 });
                 document.getElementById('sellerWithdrawalAmount').value = '';
                 sellerCentralNotice('Solicitação registrada. O valor está reservado enquanto a organização analisa o saque.', 'success');
