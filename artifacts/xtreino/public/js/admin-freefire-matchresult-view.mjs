@@ -96,6 +96,16 @@ const STYLES = `
 .mr-view .mr-export{width:100%;margin-top:.8rem;padding:.75rem .85rem;border:0;border-radius:9px;background:#087f78;color:#fff;font-weight:800;font-size:.77rem;cursor:pointer;transition:transform .15s,background .15s}
 .mr-view .mr-export:not(:disabled):hover{background:#066a64;transform:translateY(-1px)}.mr-view .mr-export:disabled{background:#b8c7bf;color:#eef3ef;cursor:not-allowed}
 .mr-view .mr-artwork-exports{margin-top:1rem;padding-top:.9rem;border-top:1px solid #e1e9e2}
+.mr-view .mr-obs-assets{display:grid;gap:.5rem;margin-top:.5rem}
+.mr-view .mr-obs-group{padding:.6rem;border:1px solid #dce8df;border-radius:8px;background:#f7faf7}
+.mr-view .mr-obs-group-title{display:block;margin-bottom:.35rem;color:#3d5147;font-size:.68rem;font-weight:800}
+.mr-view .mr-obs-target{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin:.25rem 0;color:#65766d;font-size:.61rem}
+.mr-view .mr-obs-target small{display:block;overflow-wrap:anywhere;color:#85938b;font-size:.58rem}
+.mr-view .mr-obs-target button{flex:none;padding:.28rem .45rem;border:1px solid #cfe2d8;border-radius:6px;background:#fff;color:#226b60;font-size:.58rem;font-weight:700;cursor:pointer}
+.mr-view .mr-obs-target button:disabled{color:#95a29b;cursor:not-allowed}
+.mr-view .mr-obs-update{margin-top:.35rem!important;padding:.55rem .7rem!important;font-size:.68rem!important}
+.mr-view .mr-obs-file-status{margin:.4rem 0 0;color:#718078;font-size:.63rem;line-height:1.4}
+.mr-view .mr-obs-open-tab{display:inline-block;margin-top:.35rem;color:#087f78;font-size:.66rem;font-weight:800;text-decoration:underline}
 .mr-view .mr-export-art{margin-top:.45rem;background:#e8f3ed;color:#226b60;border:1px solid #cfe2d8}
 .mr-view .mr-export-art:not(:disabled):hover{background:#d9eee3;border-color:#a9d2bf}
 .mr-view .mr-export-art:disabled{background:#edf1ed;color:#95a29b;border:1px solid #e0e7e0}
@@ -146,7 +156,7 @@ export function createMatchResultView(container, handlers = {}) {
   };
   const onClick = (event) => {
     const target = event.target instanceof Element
-      ? event.target.closest("[data-clear-drop], [data-export], [data-export-top3], [data-export-live], [data-export-postdrop], [data-export-mvp], [data-roster-logo-reset], [data-import-purchase-logos]")
+      ? event.target.closest("[data-clear-drop], [data-export], [data-export-top3], [data-export-live], [data-update-all-obs], [data-select-obs-file], [data-export-postdrop], [data-export-mvp], [data-roster-logo-reset], [data-import-purchase-logos]")
       : null;
     if (!target || !container.contains(target)) return;
     if (target.hasAttribute("data-clear-drop")) call(handlers, "onClearDrop", Number(target.dataset.clearDrop));
@@ -158,6 +168,8 @@ export function createMatchResultView(container, handlers = {}) {
     }
     else if (!target.disabled && target.hasAttribute("data-export-top3")) call(handlers, "onExportTop3");
     else if (!target.disabled && target.hasAttribute("data-export-live")) call(handlers, "onExportLiveTable");
+    else if (!target.disabled && target.hasAttribute("data-update-all-obs")) call(handlers, "onUpdateAllObsFiles");
+    else if (!target.disabled && target.hasAttribute("data-select-obs-file")) call(handlers, "onSelectObsFile", target.dataset.selectObsFile);
     else if (!target.disabled && target.hasAttribute("data-export-postdrop")) {
       call(handlers, "onExportPostDrop", Number(target.dataset.exportPostdrop));
     }
@@ -271,6 +283,62 @@ export function createMatchResultView(container, handlers = {}) {
         : null;
       return `<button type="button" class="mr-export mr-export-art" data-export-postdrop="${index}" ${dropExport?.available ? "" : "disabled"}>Exportar pós-queda P1 e P2 (Queda ${index + 1})</button>`;
     }).join("");
+    const obsNames = state.obsFileNames || {};
+    const obsMessages = state.obsFileMessages || {};
+    const obsCanSelect = state.obsFileSupported && state.obsFilesReady && !state.obsFileBusyTarget;
+    const allObsTargetKeys = [
+      "live-table",
+      "mvp",
+      "post-drop-1-p1",
+      "post-drop-1-p2",
+      "post-drop-2-p1",
+      "post-drop-2-p2",
+    ];
+    const linkedObsTargetCount = allObsTargetKeys.filter(key => obsNames[key]).length;
+    const allObsFilesLinked = linkedObsTargetCount === allObsTargetKeys.length;
+    const obsTarget = (key, label) => `<div class="mr-obs-target"><span>${esc(label)}<small>${esc(obsMessages[key] || (obsNames[key] ? `Arquivo: ${obsNames[key]}` : "Nenhum arquivo vinculado"))}</small></span><button type="button" data-select-obs-file="${esc(key)}" ${obsCanSelect ? "" : "disabled"}>${obsNames[key] ? "Trocar" : "Vincular"}</button></div>`;
+    const liveTableObsGroup = `<div class="mr-obs-group"><span class="mr-obs-group-title">TABELA GERAL FORMATO LIVE</span>
+      ${obsTarget("live-table", "Arquivo JPEG")}
+    </div>`;
+    const mvpObsGroup = `<div class="mr-obs-group"><span class="mr-obs-group-title">MVP</span>
+      ${obsTarget("mvp", "Arquivo JPEG")}
+    </div>`;
+    const postDropObsGroups = [0, 1].filter(index => index < dropCount).map(index => {
+      const p1 = `post-drop-${index + 1}-p1`;
+      const p2 = `post-drop-${index + 1}-p2`;
+      return `<div class="mr-obs-group"><span class="mr-obs-group-title">PÓS-QUEDA ${index + 1} (P1 E P2)</span>
+        ${obsTarget(p1, "P1 PNG")}
+        ${obsTarget(p2, "P2 PNG")}
+      </div>`;
+    }).join("");
+    const firstTwoDrops = Array.isArray(state.postDropExports)
+      ? [0, 1].every(index => state.postDropExports.find(item => Number(item?.index) === index)?.available)
+      : false;
+    const obsSupportNote = state.obsFileBlockedInFrame
+      ? "O Preview do Replit bloqueia o seletor dentro do iframe. Abra este painel em uma aba normal do navegador para vincular os arquivos."
+      : !state.obsFileSupported
+      ? "A gravação direta requer Chrome ou Edge atualizado. Os downloads continuam disponíveis."
+      : !state.obsFilesReady
+        ? "Carregando os arquivos vinculados neste navegador…"
+        : !allObsFilesLinked
+          ? `${linkedObsTargetCount} de 6 arquivos vinculados. Vincule um arquivo diferente para cada saída do OBS.`
+          : !state.canExportFreitasArtworks
+            ? "Confirme os logs selecionados e a classificação antes de atualizar as artes."
+            : !state.canExportMvpArtwork
+              ? "O MVP precisa de três jogadores identificados nos logs revisados."
+              : !firstTwoDrops
+                ? "A atualização de P1 e P2 exige os logs revisados das quedas 1 e 2."
+          : "Um clique atualiza os seis arquivos listados. Se alguma fonte não atualizar, recarregue-a no OBS.";
+    const canUpdateAllObsFiles = state.canExportFreitasArtworks &&
+      state.canExportMvpArtwork &&
+      firstTwoDrops &&
+      state.obsFileSupported &&
+      state.obsFilesReady &&
+      !state.obsFileBusyTarget &&
+      allObsFilesLinked;
+    const obsOpenTabLink = state.obsFileBlockedInFrame && typeof window !== "undefined"
+      ? `<a class="mr-obs-open-tab" href="${esc(new URL(window.location.pathname, window.location.origin).href)}" target="_blank" rel="noopener noreferrer">Abrir o painel em uma aba normal</a>`
+      : "";
     const templateBlock = eventType !== "modo-liga" ? `<section class="mr-panel">
       <div class="mr-head"><div class="mr-step">04</div><div><h2>Modelo da tabela</h2><p>Envie o template em branco para compor o resultado final.</p></div></div>
       <div class="mr-template"><div class="mr-template-copy"><span class="mr-kicker">TEMPLATE · <span class="mr-template-missing">PENDENTE</span></span><span class="mr-template-name">${esc(template.name || "Modelo próprio aguardando envio")}</span><span class="mr-template-hint">A arte será configurada quando você enviar o modelo visual deste evento. A exportação fica bloqueada até essa etapa.</span></div></div>
@@ -327,6 +395,14 @@ export function createMatchResultView(container, handlers = {}) {
         ${state.showFreitasArtworks ? `<section class="mr-artwork-exports" aria-label="Artes adicionais do Stream Modo Liga">
           <span class="mr-kicker">ARTES STREAM MODO LIGA</span>
           <button type="button" class="mr-export mr-export-art" data-export-live ${state.canExportFreitasArtworks ? "" : "disabled"}>Exportar tabela formato live</button>
+          <div class="mr-obs-assets" aria-label="Arquivos vinculados às fontes do OBS">
+            ${liveTableObsGroup}
+            ${mvpObsGroup}
+            ${postDropObsGroups}
+          </div>
+          <button type="button" class="mr-export mr-export-art mr-obs-update" data-update-all-obs ${canUpdateAllObsFiles ? "" : "disabled"}>${state.obsFileBusyTarget === "all" ? "Atualizando as seis artes no OBS…" : "Atualizar todas as artes no OBS"}</button>
+          <p class="mr-obs-file-status" role="status" aria-live="polite">${esc(state.obsFileStatus || obsSupportNote)}</p>
+          ${obsOpenTabLink}
           ${postDropButtons}
           <button type="button" class="mr-export mr-export-art" data-export-mvp ${state.canExportMvpArtwork ? "" : "disabled"}>Exportar banner MVP</button>
           <p class="mr-export-note" data-artwork-export-note aria-live="polite">${esc(state.artworkSummary || "Confirme todos os logs selecionados para preencher as artes automaticamente.")}</p>

@@ -1,4 +1,4 @@
-import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-freitas-art-exports-17';
+import { createMatchResultView } from './admin-freefire-matchresult-view.mjs?v=matchresult-obs-multi-target-22';
 import {
   MATCHRESULT_EVENT_TYPES,
   MAX_MATCHRESULT_FILE_BYTES,
@@ -39,6 +39,16 @@ import {
   renderMatchResultMvp,
   renderMatchResultPostDropPair,
 } from './freefire-matchresult-art-exports.mjs?v=freitas-matchresult-art-exports-28';
+import {
+  MATCHRESULT_OBS_TARGETS,
+  getSavedMatchResultObsFileHandle,
+  isMatchResultObsFilePickerBlockedByFrame,
+  isMatchResultObsFilePickerFrameError,
+  requestMatchResultObsFileWritePermission,
+  selectMatchResultObsFile,
+  supportsMatchResultObsFileAccess,
+  writeMatchResultObsFile,
+} from './matchresult-obs-file.mjs?v=matchresult-obs-multi-target-5';
 
 const EVENTS = [
   ['TREINO FREITAS', 'treino'],
@@ -47,6 +57,15 @@ const EVENTS = [
   ['SEMANAL FREITAS', 'semanal'],
 ];
 const RANKING_HISTORY_PAGE_SIZE = 5;
+const MATCHRESULT_OBS_TARGET_KEYS = Object.values(MATCHRESULT_OBS_TARGETS);
+const MATCHRESULT_OBS_TARGET_LABELS = Object.freeze({
+  [MATCHRESULT_OBS_TARGETS.liveTable]: 'Tabela Geral formato live',
+  [MATCHRESULT_OBS_TARGETS.mvp]: 'MVP',
+  [MATCHRESULT_OBS_TARGETS.postDrop1P1]: 'Pós-queda 1 P1',
+  [MATCHRESULT_OBS_TARGETS.postDrop1P2]: 'Pós-queda 1 P2',
+  [MATCHRESULT_OBS_TARGETS.postDrop2P1]: 'Pós-queda 2 P1',
+  [MATCHRESULT_OBS_TARGETS.postDrop2P2]: 'Pós-queda 2 P2',
+});
 const IMAGE_EVENT_TEMPLATES = Object.freeze({
   treino: Object.freeze({
     name: 'TABELA_TREINO_FREITAS.webp',
@@ -554,6 +573,13 @@ const matchResultSessions = new Map(
 );
 let matchResultState = matchResultSessions.get('modo-liga');
 let matchResultView = null;
+let matchResultObsFileHandles = new Map();
+let matchResultObsFileNames = new Map();
+let matchResultObsFileMessages = new Map();
+let matchResultObsFileStatus = '';
+let matchResultObsFileFrameBlocked = false;
+let matchResultObsFileBusyTarget = '';
+let matchResultObsFileLoaded = false;
 let activeScoringMode = 'images';
 let bundledMatchResultTemplate = null;
 let previewUrl = '';
@@ -829,6 +855,19 @@ function matchResultViewState() {
     canExportTop3,
     showFreitasArtworks,
     canExportFreitasArtworks,
+    obsFileSupported: supportsMatchResultObsFileAccess() && !matchResultObsFileFrameBlocked,
+    obsFileBlockedInFrame: isMatchResultObsFilePickerBlockedByFrame() || matchResultObsFileFrameBlocked,
+    obsFilesReady: matchResultObsFileLoaded,
+    obsFileNames: Object.fromEntries(MATCHRESULT_OBS_TARGET_KEYS.map(key => [
+      key,
+      matchResultObsFileNames.get(key) || '',
+    ])),
+    obsFileMessages: Object.fromEntries(MATCHRESULT_OBS_TARGET_KEYS.map(key => [
+      key,
+      matchResultObsFileMessages.get(key) || '',
+    ])),
+    obsFileStatus: matchResultObsFileStatus,
+    obsFileBusyTarget: matchResultObsFileBusyTarget,
     canExportMvpArtwork,
     postDropExports,
     mvpPlayers,
@@ -2456,6 +2495,130 @@ async function exportMatchResultLiveTableJpeg() {
     closeMatchResultArtworkLogoBitmaps(logoData);
     render();
   }
+}
+
+async function selectMatchResultObsTarget(targetKey) {
+  if (!supportsMatchResultObsFileAccess()) {
+    matchResultObsFileStatus = 'A gravação direta exige Chrome ou Edge atualizado. Os downloads continuam disponíveis.';
+    render();
+    return;
+  }
+  try {
+    const handle = await selectMatchResultObsFile(targetKey);
+    matchResultObsFileHandles.set(targetKey, handle);
+    matchResultObsFileNames.set(targetKey, handle.name);
+    matchResultObsFileMessages.set(targetKey, `Arquivo vinculado: ${handle.name}.`);
+    matchResultState.exportMessage = '';
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    if (isMatchResultObsFilePickerFrameError(error)) {
+      matchResultObsFileFrameBlocked = true;
+      matchResultObsFileStatus =
+        'O Preview do Replit bloqueia o seletor dentro do iframe. Abra este painel em uma aba normal para vincular os arquivos.';
+      matchResultObsFileMessages.set(targetKey, 'Abra o painel em uma aba normal do navegador para vincular este arquivo.');
+    } else {
+      matchResultObsFileMessages.set(targetKey, error.message || 'Não foi possível selecionar este arquivo do OBS.');
+    }
+  }
+  render();
+}
+
+async function writeMatchResultObsTargets(targetKeys, busyKey, createBlobs, successMessage) {
+  if (matchResultObsFileBusyTarget) return;
+  if (!supportsMatchResultObsFileAccess()) {
+    throw new Error('A gravação direta exige Chrome ou Edge atualizado. Use os botões de download para salvar as imagens.');
+  }
+  const missingTargets = targetKeys.filter(key => !matchResultObsFileHandles.has(key));
+  if (missingTargets.length) {
+    throw new Error(`Vincule primeiro os arquivos do OBS: ${missingTargets.map(key => MATCHRESULT_OBS_TARGET_LABELS[key]).join(', ')}.`);
+  }
+  const handles = targetKeys.map(key => matchResultObsFileHandles.get(key));
+  matchResultObsFileBusyTarget = busyKey;
+  try {
+    await Promise.all(handles.map(handle => requestMatchResultObsFileWritePermission(handle)));
+    targetKeys.forEach(key => matchResultObsFileMessages.set(key, 'Preparando a imagem…'));
+    render();
+    const blobs = await createBlobs();
+    if (!Array.isArray(blobs) || blobs.length !== targetKeys.length) {
+      throw new Error('Não foi possível gerar todas as imagens selecionadas para o OBS.');
+    }
+    await Promise.all(targetKeys.map((key, index) =>
+      writeMatchResultObsFile(key, handles[index], blobs[index]),
+    ));
+    targetKeys.forEach((key, index) =>
+      matchResultObsFileMessages.set(key, `Atualizado: ${handles[index].name}.`),
+    );
+    matchResultState.exportMessage = successMessage(handles);
+  } catch (error) {
+    targetKeys.forEach(key =>
+      matchResultObsFileMessages.set(key, `Falha ao atualizar: ${error.message || 'erro de gravação'}.`),
+    );
+    throw error;
+  } finally {
+    matchResultObsFileBusyTarget = '';
+    render();
+  }
+}
+
+async function exportMatchResultAllObsFiles() {
+  const data = matchResultViewState();
+  if (!data.canExportFreitasArtworks) return;
+  if (!data.canExportMvpArtwork) {
+    throw new Error('A atualização do OBS aguarda três jogadores MVP identificados nos logs revisados.');
+  }
+  const firstTwoDrops = [0, 1].every(index =>
+    data.postDropExports.find(item => item.index === index)?.available,
+  );
+  if (!firstTwoDrops) {
+    throw new Error('Confirme os logs das quedas 1 e 2 antes de atualizar as artes do OBS.');
+  }
+  const targetKeys = [
+    MATCHRESULT_OBS_TARGETS.liveTable,
+    MATCHRESULT_OBS_TARGETS.mvp,
+    MATCHRESULT_OBS_TARGETS.postDrop1P1,
+    MATCHRESULT_OBS_TARGETS.postDrop1P2,
+    MATCHRESULT_OBS_TARGETS.postDrop2P1,
+    MATCHRESULT_OBS_TARGETS.postDrop2P2,
+  ];
+  await writeMatchResultObsTargets(
+    targetKeys,
+    'all',
+    async () => {
+      const blobs = [];
+      const liveLogoData = await loadMatchResultArtworkLogoBitmaps(data.standings);
+      try {
+        blobs.push(await renderMatchResultLiveTable(data.standings, liveLogoData.byTeamName));
+      } finally {
+        closeMatchResultArtworkLogoBitmaps(liveLogoData);
+      }
+      blobs.push(await renderMatchResultMvp(data.mvpPlayers.slice(0, 3)));
+      for (const dropIndex of [0, 1]) {
+        const dropStandings = calculateMatchResultSingleDropStandings(
+          matchResultState.drops[dropIndex],
+          matchResultState.roster,
+        );
+        if (!dropStandings.length) {
+          throw new Error(`Não foi possível preparar as imagens da Queda ${dropIndex + 1}.`);
+        }
+        const dropStandingsWithLogos = applyMatchResultStandingsLogos(
+          dropStandings,
+          data.rosterDraft,
+          data.organizationLogoUrl,
+        );
+        const logoData = await loadMatchResultArtworkLogoBitmaps(dropStandingsWithLogos);
+        try {
+          blobs.push(...await renderMatchResultPostDropPair(
+            dropStandingsWithLogos,
+            logoData.byTeamName,
+          ));
+        } finally {
+          closeMatchResultArtworkLogoBitmaps(logoData);
+        }
+      }
+      return blobs;
+    },
+    () => 'As seis artes do OBS foram atualizadas: tabela live, MVP e P1/P2 das quedas 1 e 2.',
+  );
 }
 
 async function exportMatchResultPostDropImages(dropIndex) {
@@ -4234,6 +4397,14 @@ function build(root) {
         render();
       });
     },
+    onUpdateAllObsFiles: () => {
+      exportMatchResultAllObsFiles().catch(error => {
+        matchResultObsFileStatus = error.message || 'Falha ao atualizar as artes do OBS.';
+        matchResultState.exportMessage = matchResultObsFileStatus;
+        render();
+      });
+    },
+    onSelectObsFile: targetKey => { selectMatchResultObsTarget(targetKey); },
     onExportPostDrop: dropIndex => {
       exportMatchResultPostDropImages(dropIndex).catch(error => {
         matchResultState.exportMessage = error.message || 'Falha ao exportar as imagens pós-queda.';
@@ -4991,6 +5162,7 @@ export async function openFreefireScoringAdmin() {
 
 export async function openFreefireRankingAdmin() {
   if (!canOpen() || !visible()) return;
+  loadMatchResultObsFileTarget();
   state.error = '';
   render();
   const status = $('rankingLoadError');
@@ -5004,4 +5176,35 @@ export async function openFreefireRankingAdmin() {
     loadGeneralRankingSessionHistory(),
   ]);
   updateRankingTableImportUI();
+}
+
+function loadMatchResultObsFileTarget() {
+  if (matchResultObsFileLoaded) return;
+  if (!supportsMatchResultObsFileAccess()) {
+    matchResultObsFileLoaded = true;
+    matchResultObsFileStatus = isMatchResultObsFilePickerBlockedByFrame()
+      ? 'O Preview incorporado bloqueia a seleção de arquivos. Abra o painel em uma aba normal para vincular as artes.'
+      : 'Gravação direta indisponível neste navegador. O download normal continua disponível.';
+    return;
+  }
+  matchResultObsFileStatus = 'Verificando se já existe um arquivo do OBS vinculado…';
+  Promise.all(MATCHRESULT_OBS_TARGET_KEYS.map(async key => {
+    try {
+      const handle = await getSavedMatchResultObsFileHandle(key);
+      if (!handle) return;
+      matchResultObsFileHandles.set(key, handle);
+      matchResultObsFileNames.set(key, handle.name);
+      matchResultObsFileMessages.set(key, `Arquivo vinculado: ${handle.name}.`);
+    } catch (error) {
+      matchResultObsFileMessages.set(
+        key,
+        error.message || `Não foi possível ler o arquivo vinculado para ${MATCHRESULT_OBS_TARGET_LABELS[key]}.`,
+      );
+    }
+  }))
+    .finally(() => {
+      matchResultObsFileStatus = '';
+      matchResultObsFileLoaded = true;
+      render();
+    });
 }
