@@ -1091,8 +1091,8 @@ test('keeps each Freitas MatchResult artwork layout inside its supplied 1920x108
   assert.ok(Math.abs(p1.logoMaxHeight - 121.5) < 0.1);
   assert.ok(Math.abs(p2.logoMaxWidth - 104.4) < 0.1);
   assert.ok(Math.abs(p2.logoMaxHeight - 133.65) < 0.1);
-  assert.equal(p1.teamLogoScale, 1.2);
-  assert.equal(p2.teamLogoScale, 1.2);
+  assert.equal(p1.teamLogoScale, 0.96);
+  assert.equal(p2.teamLogoScale, 0.96);
   assert.ok(Math.abs(p1.logoCenterY - 839.484) < 0.1);
   assert.ok(Math.abs(p2.logoCenterY - 841.536) < 0.1);
   assert.ok(Math.abs(p1.teamNameCenterY - 921.996) < 0.1);
@@ -1126,9 +1126,9 @@ test('keeps each Freitas MatchResult artwork layout inside its supplied 1920x108
   assert.equal(mvp.players.length, 3);
   for (const player of mvp.players) {
     assert.ok(Math.abs(player.textCenterX - player.centerX - 38.4) < 1);
-    assert.ok(Math.abs(player.nameY - 667.44) < 1);
-    assert.ok(Math.abs(player.teamNameY - 731.7) < 1);
-    assert.ok(Math.abs(player.killsY - 795.96) < 1);
+    assert.ok(Math.abs(player.nameY - 678.24) < 1);
+    assert.ok(Math.abs(player.teamNameY - 742.5) < 1);
+    assert.ok(Math.abs(player.killsY - 806.76) < 1);
   }
 
   for (const name of [
@@ -1339,12 +1339,12 @@ test('shows all requested automatic MatchResult artwork exports', async () => {
   assert.match(scoringSource, /onExportLiveTable:[\s\S]*?exportMatchResultLiveTableJpeg/);
   assert.match(scoringSource, /onExportPostDrop: dropIndex =>[\s\S]*?exportMatchResultPostDropImages\(dropIndex\)/);
   assert.match(scoringSource, /onExportMvp:[\s\S]*?exportMatchResultMvpJpeg/);
-  assert.match(scoringSource, /freefire-matchresult-art-exports\.mjs\?v=freitas-matchresult-art-exports-28/);
+  assert.match(scoringSource, /freefire-matchresult-art-exports\.mjs\?v=freitas-matchresult-art-exports-29/);
   assert.match(artworkSource, /freitas-matchresult-mvp\.jpg\?v=matchresult-mvp-rows-2/);
   assert.match(artworkSource, /freitas-matchresult-postdrop-p1\.png\?v=postdrop-stream-fields-2/);
   assert.match(artworkSource, /freitas-matchresult-postdrop-p2\.png\?v=postdrop-stream-fields-2/);
-  assert.match(adminSource, /admin-freefire-scoring\.mjs\?v=matchresult-freitas-art-exports-28/);
-  assert.match(adminHtml, /admin\.js\?v=matchresult-freitas-art-exports-28/);
+  assert.match(adminSource, /admin-freefire-scoring\.mjs\?v=matchresult-obs-multi-target-39/);
+  assert.match(adminHtml, /matchresult-obs-multi-target=20261231-v9/);
   assert.match(source, /A faixa amarela mostra o nome do time; a cinza mostra “X PONTOS”/);
 });
 

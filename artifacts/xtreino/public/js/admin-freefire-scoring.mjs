@@ -38,7 +38,7 @@ import {
   renderMatchResultLiveTable,
   renderMatchResultMvp,
   renderMatchResultPostDropPair,
-} from './freefire-matchresult-art-exports.mjs?v=freitas-matchresult-art-exports-28';
+} from './freefire-matchresult-art-exports.mjs?v=freitas-matchresult-art-exports-29';
 import {
   MATCHRESULT_OBS_TARGETS,
   getSavedMatchResultObsFileHandle,

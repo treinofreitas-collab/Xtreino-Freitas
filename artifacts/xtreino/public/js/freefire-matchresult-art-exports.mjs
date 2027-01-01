@@ -50,7 +50,7 @@ export function getMatchResultArtworkLayout(format, width, height) {
       logoCenterY: height * (isFirstPage ? 0.7773 : 0.7792),
       logoMaxWidth: width * (isFirstPage ? 0.0475 : 0.054375),
       logoMaxHeight: height * (isFirstPage ? 0.1125 : 0.12375),
-      teamLogoScale: 1.2,
+      teamLogoScale: 0.96,
       teamNameCenterY: height * (isFirstPage ? 0.8537 : 0.8597),
       teamNameMaxWidth: width * (isFirstPage ? 0.07 : 0.075),
       teamNameFontSize: Math.round(width * 0.008333),
@@ -65,9 +65,9 @@ export function getMatchResultArtworkLayout(format, width, height) {
       players: [0.391, 0.615, 0.839].map(centerX => ({
         centerX: width * centerX,
         textCenterX: width * (centerX + 0.02),
-        nameY: height * 0.618,
-        teamNameY: height * 0.6775,
-        killsY: height * 0.737,
+        nameY: height * 0.628,
+        teamNameY: height * 0.6875,
+        killsY: height * 0.747,
         maxTextWidth: width * 0.145,
       })),
     };

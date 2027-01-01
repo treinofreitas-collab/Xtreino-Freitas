@@ -42,8 +42,8 @@ test('loads OBS links on scoring open and keeps picker IDs within 32 characters'
   assert.ok(Object.values(MATCHRESULT_OBS_TARGETS).every(target => `fr-obs-${target}`.length <= 32));
   assert.match(scoring, /openFreefireScoringAdmin\(\) \{[\s\S]*?loadMatchResultObsFileTarget\(\)/);
   assert.match(scoring, /matchresult-obs-file\.mjs\?v=matchresult-obs-multi-target-6/);
-  assert.match(admin, /admin-freefire-scoring\.mjs\?v=matchresult-obs-multi-target-38/);
-  assert.match(adminHtml, /matchresult-obs-multi-target=20261231-v8/);
+  assert.match(admin, /admin-freefire-scoring\.mjs\?v=matchresult-obs-multi-target-39/);
+  assert.match(adminHtml, /matchresult-obs-multi-target=20261231-v9/);
 });
 
 test('writes an image to the selected target file', async () => {
