@@ -1,6 +1,11 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { createHandler } = require("./lobbito-rooms");
+const {
+  createHandler,
+  extractBattleRoyaleMaps,
+  extractMatches,
+  extractRoomTemplates,
+} = require("./lobbito-rooms");
 
 function createFirestoreMock() {
   const users = new Map([
@@ -108,6 +113,7 @@ const roomInput = {
   apiRoomName: "FREITAS",
   mode: "br-squad",
   maxPlayers: 48,
+  maxSpectators: 30,
 };
 
 test("creates one BR room, stores credentials, and reuses the slot record on duplicate clicks", async () => {
@@ -141,7 +147,7 @@ test("creates one BR room, stores credentials, and reuses the slot record on dup
     mode: "br-squad",
     maxPlayers: 48,
     autoResult: true,
-    settings: { scoreboardEnabled: true, maxSpectators: 1 },
+    settings: { scoreboardEnabled: true, maxSpectators: 30 },
     reference: `xtreino-${parse(first).room.id.slice(0, 48)}`,
     roomName: "FREITAS",
   });
@@ -277,4 +283,386 @@ test("still lets authorized staff read stored credentials if the API key is unav
   assert.equal(response.statusCode, 200);
   assert.equal(parse(response).rooms.length, 1);
   assert.equal(parse(response).rooms[0].roomId, "789123456");
+});
+
+test("extracts only Battle Royale map options from the Lobbito modes catalog", () => {
+  const maps = extractBattleRoyaleMaps({
+    settingsByGameMode: {
+      battle_royale: {
+        maps: [
+          { mapId: 7, name: "Bermuda" },
+          { mapId: 9, mapName: "Purgatório" },
+        ],
+      },
+    },
+    settings: {
+      maps: [{ mapId: 99, name: "Contra Squad only" }],
+    },
+  });
+
+  assert.deepEqual(maps, [
+    { mapId: 7, name: "Bermuda" },
+    { mapId: 9, name: "Purgatório" },
+  ]);
+});
+
+test("returns the current Battle Royale maps without exposing provider data", async () => {
+  const calls = [];
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      return providerResponse(200, {
+        data: {
+          settingsByGameMode: {
+            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
+          },
+        },
+      });
+    },
+  });
+
+  const response = await handler(request("POST", { action: "maps", eventId: "event-1" }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(parse(response).maps, [{ mapId: 12, name: "Alpine" }]);
+  assert.equal(calls[0].url, "https://api.lobbito.com.br/v1/modes");
+  assert.equal(calls[0].options.method, "GET");
+});
+
+test("extracts saved Battle Royale templates from the Lobbito list envelope", () => {
+  const templates = extractRoomTemplates({
+    object: "list",
+    data: [
+      { id: "tpl-bermuda", name: "Treino Bermuda", mode: "br-squad", mapId: 1, map: "Bermuda" },
+      { id: "tpl-purgatorio", name: "Treino Purgatório", mode: "br-squad", mapId: 2, map: "Purgatório" },
+      { id: "tpl-cs", name: "Contra Squad", mode: "4x4", mapId: 1, map: "Bermuda" },
+      { id: "bad id", name: "Modelo inválido", mode: "br-squad" },
+    ],
+    hasMore: false,
+  });
+
+  assert.deepEqual(templates, [
+    { id: "tpl-bermuda", name: "Treino Bermuda", mode: "br-squad", mapId: 1, mapName: "Bermuda", updatedAt: null },
+    { id: "tpl-purgatorio", name: "Treino Purgatório", mode: "br-squad", mapId: 2, mapName: "Purgatório", updatedAt: null },
+  ]);
+});
+
+test("returns the saved BR templates for the authenticated account", async () => {
+  const calls = [];
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      return providerResponse(200, {
+        data: [{ id: "tpl-bermuda", name: "Treino Bermuda", mode: "br-squad", mapId: 1, map: "Bermuda" }],
+        hasMore: false,
+      });
+    },
+  });
+
+  const response = await handler(request("POST", { action: "templates" }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(parse(response).templates, [
+    { id: "tpl-bermuda", name: "Treino Bermuda", mode: "br-squad", mapId: 1, mapName: "Bermuda", updatedAt: null },
+  ]);
+  assert.equal(calls[0].url, "https://api.lobbito.com.br/v1/templates?limit=100");
+  assert.equal(calls[0].options.method, "GET");
+});
+
+test("creates a room from a saved template without overriding its map or rules", async () => {
+  const providerCalls = [];
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      providerCalls.push({ url, options });
+      return providerResponse(201, {
+        id: "lobbito-room-template",
+        status: "WAITING_PLAYERS",
+        roomId: "987654321",
+        password: "2468",
+      });
+    },
+  });
+
+  const response = await handler(request("POST", {
+    ...roomInput,
+    templateId: "tpl-bermuda",
+    templateName: "Treino Bermuda",
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(parse(response).room.templateName, "Treino Bermuda");
+  const payload = JSON.parse(providerCalls[0].options.body);
+  assert.equal(payload.template, "tpl-bermuda");
+  assert.equal(payload.mode, "br-squad");
+  assert.equal(payload.maxPlayers, 48);
+  assert.equal(payload.autoResult, true);
+  assert.deepEqual(payload.settings, { maxSpectators: 30 });
+  assert.ok(!Object.hasOwn(payload, "mapId"));
+});
+
+test("rejects malformed saved template IDs before reserving a room record", async () => {
+  let providerCalls = 0;
+  const { handler } = setup({
+    fetchFn: async () => {
+      providerCalls += 1;
+      return providerResponse(201, {});
+    },
+  });
+
+  const response = await handler(request("POST", {
+    ...roomInput,
+    templateId: "invalid template id",
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(providerCalls, 0);
+});
+
+test("rejects unsupported spectator counts before calling Lobbito", async () => {
+  let calls = 0;
+  const { handler } = setup({ fetchFn: async () => { calls += 1; } });
+
+  for (const maxSpectators of [undefined, 0, 3, 31]) {
+    const response = await handler(request("POST", { ...roomInput, maxSpectators }));
+    assert.equal(response.statusCode, 400);
+  }
+  assert.equal(calls, 0);
+});
+
+test("changes a room map only to an available BR map and stores the selected map", async () => {
+  const calls = [];
+  const { handler, rooms } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-map",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/modes")) {
+        return providerResponse(200, {
+          settingsByGameMode: {
+            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
+          },
+        });
+      }
+      if (url.endsWith("/rooms/lobbito-room-map/map")) {
+        return providerResponse(200, {
+          id: "lobbito-room-map",
+          status: "WAITING_PLAYERS",
+          mapId: 12,
+          map: "Alpine",
+          roomOpen: true,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+  const recordId = parse(created).room.id;
+
+  const response = await handler(request("POST", {
+    action: "changeMap",
+    eventId: "event-1",
+    recordId,
+    mapId: 12,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(parse(response).room.mapId, 12);
+  assert.equal(parse(response).room.mapName, "Alpine");
+  assert.equal(calls[2].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-map/map");
+  assert.deepEqual(JSON.parse(calls[2].options.body), { mapId: 12 });
+  assert.equal(rooms.get(recordId).mapName, "Alpine");
+});
+
+test("rejects a map not present in the live catalog before changing the room", async () => {
+  let mapChanges = 0;
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-map",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/modes")) {
+        return providerResponse(200, {
+          settingsByGameMode: {
+            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
+          },
+        });
+      }
+      if (url.endsWith("/map")) mapChanges += 1;
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+
+  const response = await handler(request("POST", {
+    action: "changeMap",
+    eventId: "event-1",
+    recordId: parse(created).room.id,
+    mapId: 999,
+  }));
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(mapChanges, 0);
+});
+
+test("closes an open room and persists its final state", async () => {
+  const calls = [];
+  const { handler, rooms } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-close",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/rooms/lobbito-room-close/close")) {
+        return providerResponse(200, {
+          id: "lobbito-room-close",
+          status: "CANCELLED",
+          roomOpen: false,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+  const recordId = parse(created).room.id;
+
+  const response = await handler(request("POST", {
+    action: "close",
+    eventId: "event-1",
+    recordId,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(parse(response).room.status, "CANCELLED");
+  assert.equal(parse(response).room.roomOpen, false);
+  assert.equal(calls[1].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-close/close");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {});
+  assert.equal(rooms.get(recordId).roomOpen, false);
+});
+
+test("reads match history and exposes only the supported result fields", async () => {
+  const calls = [];
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-results",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+        });
+      }
+      if (url.endsWith("/matches?limit=100")) {
+        return providerResponse(200, {
+          data: [{
+            matchNumber: 2,
+            mode: "br-squad",
+            map: "Bermuda",
+            status: "FINISHED",
+            startedAt: "2027-01-01T12:00:00.000Z",
+            endedAt: "2027-01-01T12:15:00.000Z",
+            endReason: "Resultado confirmado.",
+            teams: { T1: ["uid-1"] },
+            result: {
+              status: "CONFIRMED",
+              winner: "T1",
+              source: "AUTO",
+              stats: { kills: 4 },
+              note: null,
+              confirmedAt: "2027-01-01T12:15:00.000Z",
+              unrecognizedSecret: "must not be returned",
+            },
+            unrecognizedSecret: "must not be returned",
+          }],
+          hasMore: false,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+
+  const response = await handler(request("POST", {
+    action: "results",
+    eventId: "event-1",
+    recordId: parse(created).room.id,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(calls[1].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-results/matches?limit=100");
+  assert.deepEqual(parse(response).matches[0], {
+    matchNumber: 2,
+    mode: "br-squad",
+    map: "Bermuda",
+    status: "FINISHED",
+    startedAt: "2027-01-01T12:00:00.000Z",
+    endedAt: "2027-01-01T12:15:00.000Z",
+    endReason: "Resultado confirmado.",
+    result: {
+      status: "CONFIRMED",
+      winner: "T1",
+      source: "AUTO",
+      stats: { kills: 4 },
+      note: null,
+      confirmedAt: "2027-01-01T12:15:00.000Z",
+    },
+  });
+});
+
+test("does not allow closing a room that is already terminal", async () => {
+  let calls = 0;
+  const { handler } = setup({
+    fetchFn: async url => {
+      calls += 1;
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-close",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/rooms/lobbito-room-close/close")) {
+        return providerResponse(200, {
+          id: "lobbito-room-close",
+          status: "CANCELLED",
+          roomOpen: false,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+  const recordId = parse(created).room.id;
+  const closeRequest = request("POST", {
+    action: "close",
+    eventId: "event-1",
+    recordId,
+  });
+  const firstClose = await handler(closeRequest);
+  const repeatedClose = await handler(closeRequest);
+
+  assert.equal(firstClose.statusCode, 200);
+  assert.equal(repeatedClose.statusCode, 409);
+  assert.equal(calls, 2);
 });

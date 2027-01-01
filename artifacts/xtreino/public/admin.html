@@ -2082,7 +2082,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="js/admin-read-control.js"></script>
     <script src="js/brasilia-time.js?v=brasilia-schedule-1"></script>
-    <script src="admin.js?v=camp-season-8-sales-grouping-1&linked-team-logo-preview=20261230-v1&free-training-url=20261230-v1&role-access=20261231-v1&freefire-slot-evidence=34&seller-pix-key-type=20261231-v1&matchresult-obs-multi-target=20261231-v9">&seller-training=20270101-v1&room-creation-menu=20270101-v1"></script>
+    <script src="admin.js?v=camp-season-8-sales-grouping-1&linked-team-logo-preview=20261230-v1&free-training-url=20261230-v1&role-access=20261231-v1&freefire-slot-evidence=34&seller-pix-key-type=20261231-v1&matchresult-obs-multi-target=20261231-v9&seller-training=20270101-v1&room-creation-menu=20270101-v4"></script>
     <script type="module" src="js/admin-market-reports.mjs"></script>
 
     <!-- Sidebar / Page Router -->
@@ -3105,7 +3105,21 @@
             </div>
             <div>
                 <label for="lobbitoApiRoomName" class="mb-1 block text-xs font-semibold text-gray-700">Nome dentro do jogo (opcional)</label>
-                <input id="lobbitoApiRoomName" type="text" maxlength="15" value="FREITAS" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                <input id="lobbitoApiRoomName" type="text" maxlength="15" value="PLATAF. FREITAS" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            </div>
+            <div class="sm:col-span-2">
+                <label for="lobbitoRoomTemplate" class="mb-1 block text-xs font-semibold text-gray-700">Meus modelos Lobbito (opcional)</label>
+                <div class="flex flex-wrap gap-2">
+                    <select id="lobbitoRoomTemplate" onchange="handleLobbitoTemplateSelection()"
+                        class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm" disabled>
+                        <option value="">Carregando meus modelos...</option>
+                    </select>
+                    <button type="button" onclick="loadLobbitoTemplates()"
+                        class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                        <i class="fas fa-sync-alt mr-1"></i>Atualizar modelos
+                    </button>
+                </div>
+                <p id="lobbitoRoomTemplateInfo" class="mt-1 text-[11px] text-gray-500">O modelo pode preencher o modo, o mapa e as regras da sala.</p>
             </div>
             <div>
                 <label for="lobbitoRoomMode" class="mb-1 block text-xs font-semibold text-gray-700">Modo Battle Royale</label>
@@ -3123,8 +3137,20 @@
                     <option value="48" selected>48 jogadores</option>
                 </select>
             </div>
+            <div>
+                <label for="lobbitoMaxSpectators" class="mb-1 block text-xs font-semibold text-gray-700">Espectadores</label>
+                <select id="lobbitoMaxSpectators" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="4">4</option>
+                    <option value="6">6</option>
+                    <option value="8">8</option>
+                    <option value="16">16</option>
+                    <option value="30" selected>30</option>
+                </select>
+            </div>
         </div>
-        <p class="mt-2 text-xs text-gray-500">O placar e o resultado automático ficam ativados. O mapa usa a configuração padrão da Lobbito nesta primeira versão.</p>
+        <p class="mt-2 text-xs text-gray-500">O placar e o acompanhamento automático ficam ativados. A sala começa com o mapa padrão da Lobbito; depois, você pode alterá-lo pelo botão “Mudar de mapa”.</p>
 
         <div class="mt-4 flex flex-wrap gap-2">
             <button id="lobbitoRoomCreateButton" type="button" onclick="createLobbitoRoom()"

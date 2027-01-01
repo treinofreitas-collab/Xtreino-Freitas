@@ -16,7 +16,7 @@ function roleArray(role) {
 test('exposes room creation as its own Operations menu item and dashboard section', () => {
   assert.match(html, /adminNav\('operacoes','sectionRoomCreation',this\)[^>]*>[\s\S]*?Criação de Salas/);
   assert.match(html, /id="sectionRoomCreation"[^>]*aria-label="Criação de Salas"/);
-  assert.match(html, /room-creation-menu=20270101-v1/);
+  assert.match(html, /room-creation-menu=20270101-v4/);
   assert.match(adminJs, /case 'sectionRoomCreation':\s+await loadRoomCreationEvents\(\);/);
 });
 

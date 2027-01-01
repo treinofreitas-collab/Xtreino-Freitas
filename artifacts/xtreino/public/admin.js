@@ -15567,6 +15567,69 @@ async function callLobbitoRooms({ method = 'GET', eventId, body } = {}) {
     return result;
 }
 
+async function loadLobbitoTemplates() {
+    const select = document.getElementById('lobbitoRoomTemplate');
+    const info = document.getElementById('lobbitoRoomTemplateInfo');
+    if (!select) return;
+    const previousTemplateId = select.value;
+    select.disabled = true;
+    if (info) info.textContent = 'Carregando modelos salvos na sua conta Lobbito...';
+    select.innerHTML = '<option value="">Carregando meus modelos...</option>';
+    try {
+        const result = await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'templates' },
+        });
+        const templates = Array.isArray(result.templates) ? result.templates : [];
+        if (!templates.length) {
+            select.innerHTML = '<option value="">Nenhum modelo salvo — usar padrão da Lobbito</option>';
+            select.disabled = true;
+            if (info) info.textContent = 'Não há modelos Battle Royale salvos nesta conta Lobbito.';
+            handleLobbitoTemplateSelection();
+            return;
+        }
+        select.innerHTML = `<option value="">Sem modelo — usar padrão da Lobbito</option>${templates.map(template => {
+            const modeLabel = LOBBITO_MODE_OPTIONS.find(option => option.value === template.mode)?.label || template.mode;
+            const details = [modeLabel, template.mapName].filter(Boolean).join(' • ');
+            return `<option value="${escapeAdminHtml(template.id)}" data-mode="${escapeAdminHtml(template.mode)}" data-name="${escapeAdminHtml(template.name)}">${escapeAdminHtml(template.name)}${details ? ` — ${escapeAdminHtml(details)}` : ''}</option>`;
+        }).join('')}`;
+        select.disabled = false;
+        if (templates.some(template => template.id === previousTemplateId)) {
+            select.value = previousTemplateId;
+        }
+        if (info) info.textContent = 'O modelo aplica modo, mapa e regras salvos. Nome, senha, jogadores e espectadores continuam definidos nesta tela.';
+        handleLobbitoTemplateSelection();
+    } catch (error) {
+        select.innerHTML = '<option value="">Não foi possível carregar os modelos</option>';
+        select.disabled = true;
+        if (info) info.textContent = error.message || 'Não foi possível consultar os modelos Lobbito.';
+        handleLobbitoTemplateSelection();
+    }
+}
+
+function handleLobbitoTemplateSelection() {
+    const select = document.getElementById('lobbitoRoomTemplate');
+    const modeSelect = document.getElementById('lobbitoRoomMode');
+    const info = document.getElementById('lobbitoRoomTemplateInfo');
+    if (!select || !modeSelect) return;
+    const selected = select.selectedOptions?.[0];
+    const templateId = select.value || '';
+    const templateMode = selected?.dataset.mode || '';
+    if (templateId && LOBBITO_MODE_OPTIONS.some(option => option.value === templateMode)) {
+        modeSelect.value = templateMode;
+        modeSelect.disabled = true;
+        if (info) {
+            const templateName = selected.dataset.name || selected.textContent.trim();
+            info.textContent = `O modelo “${templateName}” fornece o modo, mapa e regras. Nome, senha, jogadores e espectadores continuam definidos nesta tela.`;
+        }
+    } else {
+        if (modeSelect.disabled && modeSelect.dataset.defaultMode) {
+            modeSelect.value = modeSelect.dataset.defaultMode;
+        }
+        modeSelect.disabled = false;
+    }
+}
+
 function openLobbitoRoomsModal(eventId, eventName, eventType = 'SQUAD', eventDate = '') {
     if (!canManageLobbitoRooms()) {
         window.showToast?.('error', 'Seu cargo não pode criar ou consultar salas Lobbito.', 'Acesso restrito');
@@ -15579,14 +15642,24 @@ function openLobbitoRoomsModal(eventId, eventName, eventType = 'SQUAD', eventDat
     document.getElementById('lobbitoRoomDate').value = eventDate || '';
     document.getElementById('lobbitoRoomSchedule').value = '';
     document.getElementById('lobbitoRoomLabel').value = 'Principal';
-    document.getElementById('lobbitoApiRoomName').value = 'FREITAS';
+    document.getElementById('lobbitoApiRoomName').value = 'PLATAF. FREITAS';
     document.getElementById('lobbitoRoomMode').value = normalizeLobbitoModeFromEvent(eventType);
+    document.getElementById('lobbitoRoomMode').disabled = false;
+    document.getElementById('lobbitoRoomMode').dataset.defaultMode = document.getElementById('lobbitoRoomMode').value;
     document.getElementById('lobbitoMaxPlayers').value = '48';
+    document.getElementById('lobbitoMaxSpectators').value = '30';
+    const templateSelect = document.getElementById('lobbitoRoomTemplate');
+    if (templateSelect) {
+        templateSelect.innerHTML = '<option value="">Carregando meus modelos...</option>';
+        templateSelect.value = '';
+        templateSelect.disabled = true;
+    }
     document.getElementById('lobbitoRoomsStatus').classList.add('hidden');
     document.getElementById('lobbitoRoomsList').innerHTML =
         '<div class="py-5 text-center text-sm text-gray-400"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando salas...</div>';
     modal.classList.remove('hidden');
     modal.classList.add('flex');
+    loadLobbitoTemplates();
     loadLobbitoRooms();
 }
 
@@ -15621,6 +15694,13 @@ function renderLobbitoRooms(rooms) {
     list.innerHTML = rooms.map(room => {
         const modeLabel = LOBBITO_MODE_OPTIONS.find(option => option.value === room.mode)?.label || room.mode;
         const schedule = [room.eventDate, room.schedule].filter(Boolean).join(' • ');
+        const roomStatus = String(room.status || '').toUpperCase();
+        const canChangeMap = room.canManage
+            && room.roomOpen !== false
+            && ['WAITING_PLAYERS', 'FINISHED'].includes(roomStatus);
+        const canClose = room.canManage
+            && room.roomOpen !== false
+            && ['WAITING_PLAYERS', 'IN_PROGRESS', 'FINISHED'].includes(roomStatus);
         const credentials = room.roomId || room.password
             ? `<div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div class="rounded-lg bg-white border border-gray-200 px-3 py-2"><span class="block text-xs text-gray-500">ID da sala</span><strong class="select-all text-gray-900">${escapeAdminHtml(room.roomId || '—')}</strong></div>
@@ -15642,13 +15722,29 @@ function renderLobbitoRooms(rooms) {
             <div class="flex flex-wrap items-start justify-between gap-2">
                 <div>
                     <h5 class="font-bold text-sm text-gray-900">${escapeAdminHtml(room.roomLabel || 'Sala')}</h5>
-                    <p class="mt-1 text-xs text-gray-500">${escapeAdminHtml(schedule || 'Data/horário não informados')} • ${escapeAdminHtml(modeLabel)} • ${Number(room.maxPlayers) || 0} jogadores</p>
+                    <p class="mt-1 text-xs text-gray-500">${escapeAdminHtml(schedule || 'Data/horário não informados')} • ${escapeAdminHtml(modeLabel)} • ${Number(room.maxPlayers) || 0} jogadores${room.maxSpectators ? ` • ${Number(room.maxSpectators)} espectadores` : ''}</p>
+                    ${room.templateName ? `<p class="mt-1 text-xs text-indigo-700">Modelo: ${escapeAdminHtml(room.templateName)}</p>` : ''}
                 </div>
                 <span class="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800">${escapeAdminHtml(statusLabels[room.status] || room.status || 'Status desconhecido')}</span>
             </div>
             ${room.errorMessage ? `<p class="mt-2 text-xs text-red-700">${escapeAdminHtml(room.errorMessage)}</p>` : ''}
             ${credentials}
             ${refresh ? `<div class="mt-3">${refresh}</div>` : ''}
+            ${room.canManage ? `<div class="mt-3 flex flex-wrap gap-2">
+                ${canChangeMap ? `<button type="button" onclick="openLobbitoMapPicker('${escapeAdminHtml(room.id)}')"
+                    class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+                    <i class="fas fa-map-marked-alt mr-1"></i>Mudar de mapa
+                </button>` : ''}
+                ${canClose ? `<button type="button" onclick="closeLobbitoRoom('${escapeAdminHtml(room.id)}')"
+                    class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">
+                    <i class="fas fa-door-closed mr-1"></i>Fechar sala
+                </button>` : ''}
+                <button type="button" onclick="viewLobbitoRoomResults('${escapeAdminHtml(room.id)}')"
+                    class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
+                    <i class="fas fa-chart-bar mr-1"></i>Ver resultado
+                </button>
+            </div>
+            <div id="lobbitoRoomAction-${escapeAdminHtml(room.id)}" class="hidden mt-3 rounded-lg border border-gray-200 bg-white p-3"></div>` : ''}
         </article>`;
     }).join('');
 }
@@ -15664,14 +15760,20 @@ async function createLobbitoRoom() {
         schedule: document.getElementById('lobbitoRoomSchedule')?.value || '',
         roomLabel: document.getElementById('lobbitoRoomLabel')?.value || '',
         apiRoomName: document.getElementById('lobbitoApiRoomName')?.value || '',
+        templateId: document.getElementById('lobbitoRoomTemplate')?.value || '',
+        templateName: document.getElementById('lobbitoRoomTemplate')?.selectedOptions?.[0]?.dataset.name || '',
         mode: document.getElementById('lobbitoRoomMode')?.value || '',
         maxPlayers: Number(document.getElementById('lobbitoMaxPlayers')?.value),
+        maxSpectators: Number(document.getElementById('lobbitoMaxSpectators')?.value),
     };
     if (!form.roomLabel.trim()) {
         setLobbitoRoomsMessage('Informe uma identificação para localizar esta sala depois.', true);
         return;
     }
-    if (!confirm('Criar esta sala real na Lobbito? Uma criação confirmada consome uma unidade da cota. A partida não será iniciada automaticamente.')) return;
+    const templateNotice = form.templateId
+        ? ` O modelo “${form.templateName}” será aplicado.`
+        : '';
+    if (!confirm(`Criar esta sala real na Lobbito?${templateNotice} Uma criação confirmada consome uma unidade da cota. A partida não será iniciada automaticamente.`)) return;
 
     if (button) {
         button.disabled = true;
@@ -15713,6 +15815,141 @@ async function refreshLobbitoRoom(recordId) {
         await loadLobbitoRooms();
     } catch (error) {
         setLobbitoRoomsMessage(error.message, true);
+    }
+}
+
+async function openLobbitoMapPicker(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    const panel = document.getElementById(`lobbitoRoomAction-${recordId}`);
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    panel.innerHTML = '<p class="text-sm text-gray-500"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando mapas disponíveis...</p>';
+    try {
+        const result = await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'maps', eventId },
+        });
+        const maps = Array.isArray(result.maps) ? result.maps : [];
+        if (!maps.length) throw new Error('A Lobbito não retornou mapas disponíveis.');
+        panel.innerHTML = `
+            <label for="lobbitoMapSelect-${recordId}" class="mb-1 block text-xs font-semibold text-gray-700">Novo mapa</label>
+            <div class="flex flex-wrap items-center gap-2">
+                <select id="lobbitoMapSelect-${recordId}" class="min-w-48 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                    ${maps.map(map => `<option value="${Number(map.mapId)}">${escapeAdminHtml(map.name)}</option>`).join('')}
+                </select>
+                <button type="button" onclick="applyLobbitoMapChange('${escapeAdminHtml(recordId)}')"
+                    class="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700">
+                    Aplicar mapa
+                </button>
+                <button type="button" onclick="document.getElementById('lobbitoRoomAction-${escapeAdminHtml(recordId)}')?.classList.add('hidden')"
+                    class="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50">
+                    Cancelar
+                </button>
+            </div>
+            <p class="mt-2 text-xs text-gray-500">Só altere antes de iniciar a sala ou entre partidas.</p>`;
+    } catch (error) {
+        panel.innerHTML = `<p class="text-sm text-red-700">${escapeAdminHtml(error.message || 'Não foi possível carregar os mapas.')}</p>`;
+    }
+}
+
+async function applyLobbitoMapChange(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    const panel = document.getElementById(`lobbitoRoomAction-${recordId}`);
+    const select = document.getElementById(`lobbitoMapSelect-${recordId}`);
+    if (!panel || !select) return;
+    const mapId = Number(select.value);
+    const mapName = select.selectedOptions?.[0]?.textContent || 'selecionado';
+    if (!Number.isSafeInteger(mapId)) {
+        setLobbitoRoomsMessage('Selecione um mapa válido.', true);
+        return;
+    }
+    if (!confirm(`Alterar o mapa da sala para ${mapName}?`)) return;
+    panel.innerHTML = '<p class="text-sm text-gray-500"><i class="fas fa-spinner fa-spin mr-2"></i>Alterando mapa...</p>';
+    try {
+        await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'changeMap', eventId, recordId, mapId },
+        });
+        setLobbitoRoomsMessage(`Mapa alterado para ${mapName}.`);
+        await loadLobbitoRooms();
+    } catch (error) {
+        panel.innerHTML = `<p class="text-sm text-red-700">${escapeAdminHtml(error.message || 'Não foi possível alterar o mapa.')}</p>`;
+    }
+}
+
+async function closeLobbitoRoom(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    if (!confirm('Fechar esta sala na Lobbito? A ação encerra a sala e não pode ser desfeita.')) return;
+    setLobbitoRoomsMessage('Fechando a sala na Lobbito...');
+    try {
+        await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'close', eventId, recordId },
+        });
+        setLobbitoRoomsMessage('Sala fechada na Lobbito.');
+        await loadLobbitoRooms();
+    } catch (error) {
+        setLobbitoRoomsMessage(error.message || 'Não foi possível fechar a sala.', true);
+    }
+}
+
+function formatLobbitoResultDate(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+        ? String(value)
+        : date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
+
+function renderLobbitoResults(matches) {
+    if (!matches.length) {
+        return '<p class="text-sm text-gray-500">Ainda não há partidas iniciadas nesta sala.</p>';
+    }
+    const resultLabels = {
+        CONFIRMED: 'Resultado confirmado',
+        DRAW: 'Empate',
+        PENDING: 'Resultado pendente de confirmação',
+    };
+    return `<div class="space-y-3">${matches.map(match => {
+        const result = match.result || {};
+        const resultStatus = String(result.status || '').toUpperCase();
+        const winner = result.winner && typeof result.winner === 'object'
+            ? (result.winner.name || result.winner.teamName || result.winner.id || JSON.stringify(result.winner))
+            : result.winner;
+        const stats = result.stats && typeof result.stats === 'object'
+            ? `<details class="mt-2">
+                <summary class="cursor-pointer text-xs font-semibold text-indigo-700">Detalhes do placar</summary>
+                <pre class="mt-2 max-h-64 overflow-auto rounded bg-gray-50 p-2 text-[11px] text-gray-700">${escapeAdminHtml(JSON.stringify(result.stats, null, 2))}</pre>
+            </details>`
+            : '';
+        return `<article class="rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <strong class="text-sm text-gray-900">Partida ${Number(match.matchNumber) || '—'}${match.map ? ` • ${escapeAdminHtml(match.map)}` : ''}</strong>
+                <span class="rounded-full bg-indigo-100 px-2 py-1 text-[11px] font-semibold text-indigo-800">${escapeAdminHtml(resultLabels[resultStatus] || match.status || 'Sem resultado confirmado')}</span>
+            </div>
+            <p class="mt-2 text-xs text-gray-600">Início: ${escapeAdminHtml(formatLobbitoResultDate(match.startedAt))} • Fim: ${escapeAdminHtml(formatLobbitoResultDate(match.endedAt))}</p>
+            ${winner ? `<p class="mt-1 text-xs text-gray-700"><strong>Vencedor:</strong> ${escapeAdminHtml(String(winner))}</p>` : ''}
+            ${result.source ? `<p class="mt-1 text-xs text-gray-500">Origem: ${escapeAdminHtml(result.source === 'AUTO' ? 'Automática' : result.source)}</p>` : ''}
+            ${result.note ? `<p class="mt-1 text-xs text-gray-600">${escapeAdminHtml(result.note)}</p>` : ''}
+            ${stats}
+        </article>`;
+    }).join('')}</div>`;
+}
+
+async function viewLobbitoRoomResults(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    const panel = document.getElementById(`lobbitoRoomAction-${recordId}`);
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    panel.innerHTML = '<p class="text-sm text-gray-500"><i class="fas fa-spinner fa-spin mr-2"></i>Consultando resultados...</p>';
+    try {
+        const result = await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'results', eventId, recordId },
+        });
+        panel.innerHTML = `<h6 class="mb-2 text-xs font-bold uppercase tracking-wide text-gray-700">Resultados da Lobbito</h6>${renderLobbitoResults(Array.isArray(result.matches) ? result.matches : [])}`;
+    } catch (error) {
+        panel.innerHTML = `<p class="text-sm text-red-700">${escapeAdminHtml(error.message || 'Não foi possível consultar os resultados.')}</p>`;
     }
 }
 
@@ -16109,8 +16346,14 @@ window.openLobbitoRoomsModal = openLobbitoRoomsModal;
 window.closeLobbitoRoomsModal = closeLobbitoRoomsModal;
 window.createLobbitoRoom = createLobbitoRoom;
 window.loadLobbitoRooms = loadLobbitoRooms;
+window.loadLobbitoTemplates = loadLobbitoTemplates;
+window.handleLobbitoTemplateSelection = handleLobbitoTemplateSelection;
 window.refreshLobbitoRoom = refreshLobbitoRoom;
 window.copyLobbitoRoomCredentials = copyLobbitoRoomCredentials;
+window.openLobbitoMapPicker = openLobbitoMapPicker;
+window.applyLobbitoMapChange = applyLobbitoMapChange;
+window.closeLobbitoRoom = closeLobbitoRoom;
+window.viewLobbitoRoomResults = viewLobbitoRoomResults;
 window.openEventSlotsModal = openEventSlotsModal;
 window.closeEventSlotsModal = closeEventSlotsModal;
 window.repairEventSlots = repairEventSlots;
