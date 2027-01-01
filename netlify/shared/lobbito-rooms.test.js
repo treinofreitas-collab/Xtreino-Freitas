@@ -285,24 +285,20 @@ test("still lets authorized staff read stored credentials if the API key is unav
   assert.equal(parse(response).rooms[0].roomId, "789123456");
 });
 
-test("extracts only Battle Royale map options from the Lobbito modes catalog", () => {
+test("extracts the map list in the format returned by Lobbito", () => {
   const maps = extractBattleRoyaleMaps({
-    settingsByGameMode: {
-      battle_royale: {
-        maps: [
-          { mapId: 7, name: "Bermuda" },
-          { mapId: 9, mapName: "Purgatório" },
-        ],
-      },
-    },
-    settings: {
-      maps: [{ mapId: 99, name: "Contra Squad only" }],
-    },
+    object: "list",
+    data: [{ id: "br-squad", gameMode: "battle_royale" }],
+    maps: [
+      { id: 3, name: "Purgatório", image: "/maps/purgatorio.png" },
+      { id: 1, name: "Bermuda", image: "/maps/bermuda.png" },
+    ],
+    settings: { characters: [{ id: 101000005, name: "Olivia" }] },
   });
 
   assert.deepEqual(maps, [
-    { mapId: 7, name: "Bermuda" },
-    { mapId: 9, name: "Purgatório" },
+    { mapId: 1, name: "Bermuda" },
+    { mapId: 3, name: "Purgatório" },
   ]);
 });
 
@@ -312,11 +308,7 @@ test("returns the current Battle Royale maps without exposing provider data", as
     fetchFn: async (url, options) => {
       calls.push({ url, options });
       return providerResponse(200, {
-        data: {
-          settingsByGameMode: {
-            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
-          },
-        },
+        maps: [{ id: 12, name: "Alpine" }],
       });
     },
   });
@@ -445,9 +437,7 @@ test("changes a room map only to an available BR map and stores the selected map
       }
       if (url.endsWith("/modes")) {
         return providerResponse(200, {
-          settingsByGameMode: {
-            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
-          },
+          maps: [{ id: 12, name: "Alpine" }],
         });
       }
       if (url.endsWith("/rooms/lobbito-room-map/map")) {
@@ -475,6 +465,10 @@ test("changes a room map only to an available BR map and stores the selected map
   assert.equal(response.statusCode, 200);
   assert.equal(parse(response).room.mapId, 12);
   assert.equal(parse(response).room.mapName, "Alpine");
+
+  await handler(request("POST", { action: "changeMap", eventId: "event-1", recordId, mapId: 12 }));
+  const keys = calls.filter(call => call.url.endsWith("/map")).map(call => call.options.headers["Idempotency-Key"]);
+  assert.equal(new Set(keys).size, 2);
   assert.equal(calls[2].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-map/map");
   assert.deepEqual(JSON.parse(calls[2].options.body), { mapId: 12 });
   assert.equal(rooms.get(recordId).mapName, "Alpine");
@@ -495,9 +489,7 @@ test("rejects a map not present in the live catalog before changing the room", a
       }
       if (url.endsWith("/modes")) {
         return providerResponse(200, {
-          settingsByGameMode: {
-            battle_royale: { maps: [{ mapId: 12, name: "Alpine" }] },
-          },
+          maps: [{ id: 12, name: "Alpine" }],
         });
       }
       if (url.endsWith("/map")) mapChanges += 1;

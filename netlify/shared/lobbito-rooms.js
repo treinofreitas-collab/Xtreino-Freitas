@@ -1,4 +1,4 @@
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { getAdmin, verifyFirebaseUser } = require("./firebase-admin");
 
 const LOBBITO_API = "https://api.lobbito.com.br/v1";
@@ -67,46 +67,12 @@ function normalizeRoomResponse(body, httpStatus) {
   };
 }
 
-function collectMapOptions(value, options = []) {
-  if (Array.isArray(value)) {
-    for (const item of value) collectMapOptions(item, options);
-    return options;
-  }
-  if (!value || typeof value !== "object") return options;
-
-  const rawId = value.mapId ?? value.map_id;
-  const mapId = Number(rawId);
-  if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "" && Number.isSafeInteger(mapId)) {
-    const rawName = value.name || value.mapName || value.map_name || value.label || value.title || value.map;
-    const name = (typeof rawName === "string" ? rawName : `Mapa ${mapId}`).trim();
-    if (name && !options.some(option => option.mapId === mapId)) {
-      options.push({ mapId, name });
-    }
-  }
-
-  for (const child of Object.values(value)) collectMapOptions(child, options);
-  return options;
-}
-
+// GET /v1/modes devolve os mapas em `maps`, como { id, name, image }.
 function extractBattleRoyaleMaps(body) {
-  const data = body?.data && typeof body.data === "object" ? body.data : body;
-  const battleRoyale = data?.settingsByGameMode?.battle_royale
-    || data?.settingsByGameMode?.battleRoyale
-    || data?.settings_by_game_mode?.battle_royale
-    || data?.battle_royale
-    || data?.battleRoyale
-    || data?.modes?.battle_royale
-    || data?.modes?.battleRoyale;
-  let maps = collectMapOptions(battleRoyale?.maps || battleRoyale);
-
-  if (!maps.length && Array.isArray(data?.modes)) {
-    const brModes = data.modes.filter(mode =>
-      /^(br-|battle[_ -]?royale)/i.test(String(mode?.id || mode?.mode || mode?.key || mode?.slug || ""))
-    );
-    maps = brModes.flatMap(mode => collectMapOptions(mode.maps || mode));
-  }
-  if (!maps.length) maps = collectMapOptions(data?.maps || data);
-  return maps.sort((first, second) => first.name.localeCompare(second.name));
+  return (Array.isArray(body?.maps) ? body.maps : [])
+    .map(map => ({ mapId: Number(map?.id), name: String(map?.name || "").trim() }))
+    .filter(map => Number.isSafeInteger(map.mapId) && map.mapId > 0 && map.name)
+    .sort((first, second) => first.name.localeCompare(second.name));
 }
 
 function extractRoomTemplates(body) {
@@ -624,9 +590,7 @@ function createHandler({
           if (!selectedMap) {
             return jsonResponse(400, { error: "O mapa selecionado não está disponível para Battle Royale." });
           }
-          const idempotencyKey = createHash("sha256")
-            .update(JSON.stringify(["changeMap", recordId, mapId]))
-            .digest("hex");
+          const idempotencyKey = randomUUID();
           const { response, body: providerBody } = await callLobbito({
             method: "POST",
             path: `/rooms/${apiRoomId}/map`,
