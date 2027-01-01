@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import {
   MATCHRESULT_OBS_TARGETS,
   isMatchResultObsFilePickerBlockedByFrame,
@@ -28,6 +29,21 @@ test('recognizes the browser cross-origin file picker failure', () => {
     name: 'NotAllowedError',
     message: 'User cancelled the picker.',
   }), false);
+});
+
+test('loads OBS links on scoring open and keeps picker IDs within 32 characters', async () => {
+  const readProjectFile = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+  const helper = await readProjectFile('../../artifacts/xtreino/public/js/matchresult-obs-file.mjs');
+  const scoring = await readProjectFile('../../artifacts/xtreino/public/js/admin-freefire-scoring.mjs');
+  const admin = await readProjectFile('../../artifacts/xtreino/public/admin.js');
+  const adminHtml = await readProjectFile('../../artifacts/xtreino/public/admin.html');
+
+  assert.match(helper, /id: `fr-obs-\$\{targetKey\}`/);
+  assert.ok(Object.values(MATCHRESULT_OBS_TARGETS).every(target => `fr-obs-${target}`.length <= 32));
+  assert.match(scoring, /openFreefireScoringAdmin\(\) \{[\s\S]*?loadMatchResultObsFileTarget\(\)/);
+  assert.match(scoring, /matchresult-obs-file\.mjs\?v=matchresult-obs-multi-target-6/);
+  assert.match(admin, /admin-freefire-scoring\.mjs\?v=matchresult-obs-multi-target-38/);
+  assert.match(adminHtml, /matchresult-obs-multi-target=20261231-v8/);
 });
 
 test('writes an image to the selected target file', async () => {

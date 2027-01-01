@@ -48,7 +48,7 @@ import {
   selectMatchResultObsFile,
   supportsMatchResultObsFileAccess,
   writeMatchResultObsFile,
-} from './matchresult-obs-file.mjs?v=matchresult-obs-multi-target-5';
+} from './matchresult-obs-file.mjs?v=matchresult-obs-multi-target-6';
 
 const EVENTS = [
   ['TREINO FREITAS', 'treino'],
@@ -5138,6 +5138,7 @@ async function exportJpeg() {
 }
 export async function openFreefireScoringAdmin() {
   if (!canOpen() || !visible()) return;
+  loadMatchResultObsFileTarget();
   state.error = '';
   let stage = 'montagem inicial';
   try {

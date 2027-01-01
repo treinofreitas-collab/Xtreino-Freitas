@@ -168,7 +168,7 @@ export async function selectMatchResultObsFile(targetKey) {
   }
   const type = getFileType(targetKey);
   const [handle] = await window.showOpenFilePicker({
-    id: `freitas-matchresult-${targetKey}`,
+    id: `fr-obs-${targetKey}`,
     multiple: false,
     excludeAcceptAllOption: true,
     types: [{
