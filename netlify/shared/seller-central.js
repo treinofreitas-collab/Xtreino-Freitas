@@ -23,12 +23,35 @@ const FAILED_PAYMENT_STATUSES = new Set(["cancelled", "rejected", "expired"]);
 const REVERSED_PAYMENT_STATUSES = new Set(["refunded", "charged_back"]);
 const MAX_SELLER_QUANTITY = 20;
 const MIN_WITHDRAWAL_CENTS = 3000;
+const SELLER_TRAINING_RULES_VERSION = "v3";
+const SELLER_TRAINING_LESSONS = Object.freeze([
+  Object.freeze({
+    id: "seller-panel-basics-v1",
+    title: "Como usar o Painel de Vendedor?",
+    storagePath: "seller-training/seller-panel-basics-v1.mp4",
+  }),
+]);
 
 function fail(message, statusCode = 400, code = "") {
   const error = new Error(message);
   error.statusCode = statusCode;
   if (code) error.code = code;
   throw error;
+}
+
+async function sellerDiagnosticStep(stage, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!error?.statusCode || Number(error.statusCode) >= 500) {
+      console.error(
+        "[Seller Central] Step failed",
+        stage,
+        error?.code || error?.name || "server_error",
+      );
+    }
+    throw error;
+  }
 }
 
 function normalizeRole(value) {
@@ -193,13 +216,25 @@ async function requireRole(db, uid, roles) {
   return userSnap.data();
 }
 
-async function requireSeller(db, uid, { active = false } = {}) {
+function sellerTrainingCompleted(profile = {}) {
+  const completed = new Set(Array.isArray(profile.trainingCompletedLessonIds)
+    ? profile.trainingCompletedLessonIds
+    : []);
+  return SELLER_TRAINING_LESSONS.length > 0
+    && SELLER_TRAINING_LESSONS.every(lesson => completed.has(lesson.id))
+    && profile.trainingRulesAcceptedVersion === SELLER_TRAINING_RULES_VERSION;
+}
+
+async function requireSeller(db, uid, { active = false, training = active } = {}) {
   const user = await requireRole(db, uid, SELLER_ROLES);
   const profileRef = db.collection("seller_profiles").doc(uid);
   const profileSnap = await profileRef.get();
   const profile = profileSnap.exists ? profileSnap.data() : {};
   if (active && profile.active !== true) {
     fail("Seu acesso à Central de Vendedores ainda não está ativo. Fale com a organização.", 403);
+  }
+  if (training && !sellerTrainingCompleted(profile)) {
+    fail("Conclua todas as aulas e aceite as regras para liberar a Central de Vendedores.", 403, "seller_training_required");
   }
   return { user, profile, profileRef };
 }
@@ -324,6 +359,7 @@ async function sellerAvailableHours(db, uid, body) {
   ];
   const eventType = eventTypeForBooking(event, eventId);
   const availableByHour = {};
+  const remainingByHour = {};
   for (let index = 0; index < candidateHours.length; index += 10) {
     const hours = candidateHours.slice(index, index + 10);
     const availability = await checkAvailability(db, {
@@ -335,18 +371,25 @@ async function sellerAvailableHours(db, uid, body) {
       teamCandidates: [],
     });
     Object.assign(availableByHour, availability.availabilityByHour);
+    Object.assign(remainingByHour, availability.remainingByHour);
   }
   const currentTime = new Date();
+  const availableHours = candidateHours.filter(hour => {
+    const hourKey = String(hour).padStart(2, "0");
+    return availableByHour[hourKey] === true && !sellerSlotHasPassed(date, hour, currentTime);
+  });
   return {
-    hours: candidateHours.filter(hour => (
-      availableByHour[String(hour).padStart(2, "0")] === true
-      && !sellerSlotHasPassed(date, hour, currentTime)
-    )),
+    hours: availableHours,
+    remainingByHour: Object.fromEntries(availableHours.map(hour => {
+      const hourKey = String(hour).padStart(2, "0");
+      return [hourKey, remainingByHour[hourKey]];
+    })),
   };
 }
 
 function normalizeHour(value) {
-  const hour = Number(value);
+  const match = String(value ?? "").trim().match(/^(\d{1,2})(?::00|h)?$/i);
+  const hour = match ? Number(match[1]) : NaN;
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) fail("Selecione um horário válido.");
   return `${String(hour).padStart(2, "0")}:00`;
 }
@@ -382,6 +425,17 @@ async function normalizeSellerBookingItems(db, body, uid) {
     const quantity = Number(requested.quantity);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_SELLER_QUANTITY) {
       fail(`A quantidade de cada item deve ser entre 1 e ${MAX_SELLER_QUANTITY}.`);
+    }
+    let teamNames;
+    if (Array.isArray(requested.teamNames)) {
+      if (requested.teamNames.length !== quantity) {
+        fail(`Informe um nome de time para cada vaga do item ${index + 1}.`);
+      }
+      teamNames = requested.teamNames.map((name, seatIndex) =>
+        safeText(name, 120, `Nome do time da vaga ${seatIndex + 1}`, { required: true }));
+    } else {
+      const legacyTeamName = safeText(body.teamName || body.customerName, 120, "Nome do time", { required: true });
+      teamNames = Array.from({ length: quantity }, () => legacyTeamName);
     }
     totalQuantity += quantity;
     if (totalQuantity > MAX_SELLER_QUANTITY) {
@@ -445,6 +499,7 @@ async function normalizeSellerBookingItems(db, body, uid) {
       date,
       hour,
       quantity,
+      teamNames,
       unitPriceCents,
       amountCents: unitPriceCents * quantity,
       ...(logoStoragePath ? {
@@ -525,7 +580,7 @@ async function createPendingRegistrations(db, {
         customerName,
         email: customerEmail,
         phone: customerPhone,
-        teamName,
+        teamName: item.teamNames?.[seatIndex] || teamName,
         teamLogoUrl: item.teamLogoUrl || null,
         teamLogoThumb: null,
         ...(item.modoLigaSpecLetter || item.modoLigaSpecAvatar ? {
@@ -565,12 +620,13 @@ async function createPendingRegistrations(db, {
 async function createPixPayment({ amountCents, reference, description, payerEmail }) {
   const { token } = requireMercadoPagoConfig();
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-  const response = await fetch("https://api.mercadopago.com/v1/payments", {
+  const idempotencyKey = `seller_${crypto.createHash("sha256").update(reference).digest("hex").slice(0, 60)}`;
+  const request = {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
-      "X-Idempotency-Key": `seller_${crypto.createHash("sha256").update(reference).digest("hex").slice(0, 60)}`,
+      "X-Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({
       transaction_amount: amountCents / 100,
@@ -589,7 +645,30 @@ async function createPixPayment({ amountCents, reference, description, payerEmai
         }],
       },
     }),
-  });
+  };
+  let response;
+  let connectionError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await fetch("https://api.mercadopago.com/v1/payments", request);
+      connectionError = null;
+      break;
+    } catch (error) {
+      connectionError = error;
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+  if (connectionError) {
+    console.error(
+      "[Seller Central] Mercado Pago connection failed",
+      connectionError?.cause?.code || connectionError?.name || "network_error",
+    );
+    fail(
+      "Não foi possível conectar ao Mercado Pago para gerar o Pix. O pedido e a logo foram preservados; tente novamente.",
+      502,
+      "MP_CONNECTION_FAILED",
+    );
+  }
   const payment = await response.json().catch(() => ({}));
   if (!response.ok || payment?.id == null) {
     console.error("[Seller Central] Mercado Pago recusou a cobrança", response.status, payment?.cause?.[0]?.code || "provider_error");
@@ -623,17 +702,26 @@ async function createSellerOrder(db, uid, body) {
 }
 
 async function createSellerBookingOrder(db, uid, body) {
-  const { user, profile } = await requireSeller(db, uid, { active: true });
-  const admin = getAdmin();
-  const customerName = safeText(body.teamName || body.customerName, 120, "Nome do time", { required: true });
+  const { user, profile } = await sellerDiagnosticStep(
+    "seller-profile",
+    () => requireSeller(db, uid, { active: true }),
+  );
+  const admin = await sellerDiagnosticStep("firebase-admin", async () => getAdmin());
   const customerEmail = optionalEmail(body.customerEmail);
   const customerPhone = safeText(body.customerPhone, 40, "Telefone do cliente", { required: true });
-  const { items, totalQuantity } = await normalizeSellerBookingItems(db, body, uid);
-  await verifySellerModoLigaLogoObjects(admin, uid, String(body.requestId || ""), items);
+  const { items, totalQuantity } = await sellerDiagnosticStep(
+    "normalize-order-items",
+    () => normalizeSellerBookingItems(db, body, uid),
+  );
+  const customerName = safeText(body.teamName || body.customerName || items[0]?.teamNames?.[0], 120, "Nome do time", { required: true });
+  await sellerDiagnosticStep(
+    "verify-uploaded-logo",
+    () => verifySellerModoLigaLogoObjects(admin, uid, String(body.requestId || ""), items),
+  );
   const orderItems = items.map(({ index, event, eventType, ...item }) => item);
   const eventId = items[0].eventId;
   const eventTitle = [...new Set(items.map(item => item.eventName))].join(" + ").slice(0, 240);
-  const teamNames = Array.from({ length: totalQuantity }, () => customerName);
+  const teamNames = items.flatMap(item => item.teamNames);
   const commissionRate = Number(profile.commissionRate ?? 25);
   if (!Number.isFinite(commissionRate) || commissionRate < 0 || commissionRate > 100) {
     fail("O percentual de comissão desta conta é inválido.", 503);
@@ -681,8 +769,11 @@ async function createSellerBookingOrder(db, uid, body) {
 
   let registrations = [];
   if (!existingOrderData) {
-    const availabilityByItem = await checkSellerBookingItemsAvailability(db, items);
-    await orderRef.create({
+    const availabilityByItem = await sellerDiagnosticStep(
+      "check-booking-availability",
+      () => checkSellerBookingItemsAvailability(db, items),
+    );
+    await sellerDiagnosticStep("create-seller-order", () => orderRef.create({
       sellerUid: uid,
       sellerEmail: String(user.email || "").toLowerCase(),
       sellerName: user.displayName || user.email || "",
@@ -705,24 +796,9 @@ async function createSellerBookingOrder(db, uid, body) {
       date: items.length === 1 ? items[0].date : null,
       hour: items.length === 1 ? items[0].hour : null,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    registrations = await createPendingRegistrations(db, {
-      reference,
-      uid,
-      items,
-      teamName: customerName,
-      customerName,
-      customerEmail,
-      customerPhone,
-      availabilityByItem,
-    });
-  } else {
-    const existingRegistrations = await db.collection("registrations")
-      .where("external_reference", "==", reference).get();
-    registrations = existingRegistrations.docs.map(document => document.ref);
-    if (!registrations.length) {
-      const availabilityByItem = await checkSellerBookingItemsAvailability(db, items);
-      registrations = await createPendingRegistrations(db, {
+    }));
+    registrations = await sellerDiagnosticStep("create-pending-reservations", () =>
+      createPendingRegistrations(db, {
         reference,
         uid,
         items,
@@ -731,17 +807,44 @@ async function createSellerBookingOrder(db, uid, body) {
         customerEmail,
         customerPhone,
         availabilityByItem,
-      });
+      }));
+  } else {
+    const existingRegistrations = await sellerDiagnosticStep(
+      "load-existing-reservations",
+      () => db.collection("registrations").where("external_reference", "==", reference).get(),
+    );
+    registrations = existingRegistrations.docs.map(document => document.ref);
+    if (!registrations.length) {
+      const availabilityByItem = await sellerDiagnosticStep(
+        "check-booking-availability",
+        () => checkSellerBookingItemsAvailability(db, items),
+      );
+      registrations = await sellerDiagnosticStep("create-pending-reservations", () =>
+        createPendingRegistrations(db, {
+        reference,
+        uid,
+        items,
+        teamName: customerName,
+        customerName,
+        customerEmail,
+        customerPhone,
+        availabilityByItem,
+      }));
     }
   }
   if (registrations.length !== totalQuantity) {
     fail("As vagas deste pedido estão incompletas. Não foi gerada uma nova cobrança; fale com a organização.", 409);
   }
 
-  const prepared = await preparePurchase(uid, { external_reference: reference }, "mercadopago");
+  const prepared = await sellerDiagnosticStep(
+    "prepare-shared-checkout",
+    () => preparePurchase(uid, { external_reference: reference }, "mercadopago"),
+  );
   const checkout = prepared.checkout;
-  const registrationSnapshot = await db.collection("registrations")
-    .where("external_reference", "==", reference).get();
+  const registrationSnapshot = await sellerDiagnosticStep(
+    "reprice-checkout-reservations",
+    () => db.collection("registrations").where("external_reference", "==", reference).get(),
+  );
   const sourceAmounts = new Map((checkout.sourcePaths || []).map((sourcePath, index) => [
     sourcePath,
     Number(checkout.sourceAmountCents?.[index]) || 0,
@@ -760,7 +863,7 @@ async function createSellerBookingOrder(db, uid, body) {
     const { index: _index, event, eventType, ...storedItem } = item;
     return { ...storedItem, amountCents, unitPriceCents: Math.round(amountCents / item.quantity) };
   });
-  await orderRef.set({
+  await sellerDiagnosticStep("save-checkout-to-order", () => orderRef.set({
     registrationIds: registrations.map(ref => ref.id),
     items: pricedItems,
     amountCents: checkout.amountCents,
@@ -768,9 +871,9 @@ async function createSellerBookingOrder(db, uid, body) {
     itemCount: items.length,
     unitPriceCents: items.length === 1 ? Math.round(checkout.amountCents / totalQuantity) : null,
     checkoutCreatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
+  }, { merge: true }));
 
-  const order = (await orderRef.get()).data() || {};
+  const order = (await sellerDiagnosticStep("load-seller-order", () => orderRef.get())).data() || {};
   if (order.paymentStatus === "paid") {
     return {
       reference,
@@ -796,14 +899,14 @@ async function createSellerBookingOrder(db, uid, body) {
   }
   const amountCents = Number(order.amountCents);
   if (!Number.isInteger(amountCents) || amountCents < 1) fail("O valor da venda não é válido.", 503);
-  const pix = await createPixPayment({
+  const pix = await sellerDiagnosticStep("create-mercado-pago-pix", () => createPixPayment({
     amountCents,
     reference,
     description: `${order.eventName || eventTitle} — ${customerName}`,
     payerEmail: validEmail(user.email || profile.email, "a conta do vendedor"),
-  });
+  }));
 
-  await db.runTransaction(async transaction => {
+  await sellerDiagnosticStep("save-payment-to-order", () => db.runTransaction(async transaction => {
     const paymentOrder = await transaction.get(orderRef);
     if (!paymentOrder.exists) fail("A ordem da venda não foi encontrada.", 404);
     const current = paymentOrder.data() || {};
@@ -820,15 +923,16 @@ async function createSellerBookingOrder(db, uid, body) {
       pixExpiresAt: pix.expiresAt,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
-  });
-  await db.collection("purchase_checkouts").doc(reference).set({
+  }));
+  await sellerDiagnosticStep("save-payment-to-checkout", () =>
+    db.collection("purchase_checkouts").doc(reference).set({
     sellerOrderId: reference,
     sellerUid: uid,
     pixPaymentId: pix.paymentId,
     pixStatus: pix.status,
     pixExpiresAt: pix.expiresAt,
-  }, { merge: true });
-  const finalOrder = await orderRef.get();
+  }, { merge: true }));
+  const finalOrder = await sellerDiagnosticStep("confirm-seller-order", () => orderRef.get());
   return {
     reference,
     amountCents,
@@ -1073,7 +1177,7 @@ async function createLegacySellerOrder(db, uid, body) {
 }
 
 async function sellerDashboard(db, uid) {
-  await requireSeller(db, uid);
+  await requireSeller(db, uid, { training: true });
   let [profile, wallet, orders, commissions, withdrawals, ledger] = await Promise.all([
     db.collection("seller_profiles").doc(uid).get(),
     db.collection("seller_wallets").doc(uid).get(),
@@ -1104,6 +1208,77 @@ async function sellerDashboard(db, uid) {
     withdrawals: serializeSnapshotNewestFirst(withdrawals),
     ledger: serializeSnapshotNewestFirst(ledger),
   };
+}
+
+async function sellerTrainingStatus(db, uid) {
+  const { profile } = await requireSeller(db, uid, { training: false });
+  const completedLessonIds = new Set(Array.isArray(profile.trainingCompletedLessonIds)
+    ? profile.trainingCompletedLessonIds
+    : []);
+  const bucket = getAdmin().storage();
+  const lessons = await Promise.all(SELLER_TRAINING_LESSONS.map(async lesson => {
+    const file = bucket.file(lesson.storagePath);
+    const [exists] = await sellerDiagnosticStep("training-video-check", () => file.exists());
+    if (!exists) fail("A aula de treinamento está temporariamente indisponível.", 503);
+    const [videoUrl] = await sellerDiagnosticStep("training-video-url", () => file.getSignedUrl({
+      action: "read",
+      expires: Date.now() + 60 * 60 * 1000,
+      version: "v4",
+    }));
+    return {
+      id: lesson.id,
+      title: lesson.title,
+      videoUrl,
+      completed: completedLessonIds.has(lesson.id),
+    };
+  }));
+  return {
+    lessons,
+    completedLessonIds: [...completedLessonIds],
+    rulesAcceptedVersion: profile.trainingRulesAcceptedVersion || "",
+    rulesVersion: SELLER_TRAINING_RULES_VERSION,
+    isComplete: sellerTrainingCompleted(profile),
+  };
+}
+
+async function completeSellerTrainingLesson(db, uid, body) {
+  const { profile, profileRef } = await requireSeller(db, uid, { training: false });
+  const lesson = SELLER_TRAINING_LESSONS.find(item => item.id === safeText(body.lessonId, 100, "Aula", { required: true }));
+  if (!lesson) {
+    fail("Aula de treinamento inválida.", 404);
+  }
+  const completedLessonIds = new Set(Array.isArray(profile.trainingCompletedLessonIds)
+    ? profile.trainingCompletedLessonIds
+    : []);
+  completedLessonIds.add(lesson.id);
+  await profileRef.set({
+    trainingCompletedLessonIds: [...completedLessonIds],
+    trainingUpdatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  return {
+    lessonId: lesson.id,
+    completedLessonIds: [...completedLessonIds],
+    allLessonsComplete: SELLER_TRAINING_LESSONS.every(lesson => completedLessonIds.has(lesson.id)),
+  };
+}
+
+async function acceptSellerTrainingRules(db, uid, body) {
+  const { profile, profileRef } = await requireSeller(db, uid, { training: false });
+  if (body.rulesVersion !== SELLER_TRAINING_RULES_VERSION) {
+    fail("Atualize o treinamento antes de aceitar as regras.", 409);
+  }
+  const completedLessonIds = new Set(Array.isArray(profile.trainingCompletedLessonIds)
+    ? profile.trainingCompletedLessonIds
+    : []);
+  if (!SELLER_TRAINING_LESSONS.every(lesson => completedLessonIds.has(lesson.id))) {
+    fail("Assista a todas as aulas antes de aceitar as regras.", 409, "seller_training_incomplete");
+  }
+  await profileRef.set({
+    trainingRulesAcceptedVersion: SELLER_TRAINING_RULES_VERSION,
+    trainingRulesAcceptedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+    trainingUpdatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  return { rulesAcceptedVersion: SELLER_TRAINING_RULES_VERSION, isComplete: true };
 }
 
 async function sellerOrderAccess(db, uid, requestedOrderId) {
@@ -1314,7 +1489,7 @@ async function configureSeller(db, actorUid, body) {
 }
 
 async function requestWithdrawal(db, uid, body) {
-  const { profile } = await requireSeller(db, uid);
+  const { profile } = await requireSeller(db, uid, { training: true });
   const amountCents = toCents(body.amount);
   if (!Number.isInteger(amountCents) || amountCents <= 0) fail("Informe um valor de saque válido.");
   if (amountCents < MIN_WITHDRAWAL_CENTS) fail("O saque mínimo é de R$ 30,00.", 409);
@@ -1910,6 +2085,12 @@ async function settleSellerPayment(db, payment) {
 async function sellerCentralAction(db, uid, body) {
   const action = String(body.action || "");
   switch (action) {
+    case "seller-training-status":
+      return sellerTrainingStatus(db, uid);
+    case "seller-training-complete-lesson":
+      return completeSellerTrainingLesson(db, uid, body);
+    case "seller-training-accept-rules":
+      return acceptSellerTrainingRules(db, uid, body);
     case "seller-dashboard":
       return sellerDashboard(db, uid);
     case "seller-order-access":
@@ -1938,18 +2119,35 @@ async function sellerCentralAction(db, uid, body) {
 async function handler(event) {
   if (event.httpMethod === "OPTIONS") return jsonResponse(200, {});
   if (event.httpMethod !== "POST") return jsonResponse(405, { error: "Método não permitido." });
+  let stage = "authenticate";
+  let action = "unknown";
   try {
-    const user = await verifyFirebaseUser(event);
+    const user = await sellerDiagnosticStep("authenticate", () => verifyFirebaseUser(event));
+    stage = "parse-request";
     const body = parseJsonBody(event);
-    const result = await sellerCentralAction(getAdmin().firestore(), user.uid, body);
+    action = String(body.action || "unknown").slice(0, 40);
+    stage = "initialize-firestore";
+    const db = await sellerDiagnosticStep("initialize-firestore", async () => getAdmin().firestore());
+    stage = `action:${action}`;
+    const result = await sellerCentralAction(db, user.uid, body);
     return jsonResponse(200, serialize(result));
   } catch (error) {
     const status = Number(error.statusCode) || 503;
-    if (status >= 500) console.error("[Seller Central] Request failed", error.code || error.name || "server_error");
+    if (status >= 500) {
+      console.error(
+        "[Seller Central] Request failed",
+        stage,
+        `action=${action}`,
+        error.code || error.name || "server_error",
+      );
+    }
     return jsonResponse(status, {
-      error: error.code === "PIX_CONFIG_MISSING"
+      error: ["PIX_CONFIG_MISSING", "MP_CONNECTION_FAILED"].includes(error.code)
         ? error.message
         : status >= 500 ? "A Central de Vendedores está temporariamente indisponível." : error.message,
+      code: ["seller_training_required", "seller_training_incomplete"].includes(error.code)
+        ? error.code
+        : undefined,
     });
   }
 }
@@ -1958,6 +2156,8 @@ module.exports = {
   calculateCommissionCents,
   handler,
   normalizeRole,
+  SELLER_TRAINING_LESSONS,
+  SELLER_TRAINING_RULES_VERSION,
   safeEventPrice,
   settleSellerPayment,
   sellerSlotHasPassed,

@@ -302,12 +302,14 @@ async function checkAvailability(db, body) {
   }
 
   const availabilityByHour = {};
+  const remainingByHour = {};
   let unavailableMessage = globalLocked ? "Este evento está temporariamente suspenso." : "";
   let duplicateTeamConflict = false;
   for (const hour of hours) {
     const hourKey = String(hour).padStart(2, "0");
     if (globalLocked) {
       availabilityByHour[hourKey] = false;
+      remainingByHour[hourKey] = 0;
       continue;
     }
 
@@ -319,6 +321,7 @@ async function checkAvailability(db, body) {
       .filter(record => applies(record) && (hourOf(record.hour) ?? hourOf(record.hh)) === hour);
     if (locked || relevantOverrides.some(record => record.locked === true)) {
       availabilityByHour[hourKey] = false;
+      remainingByHour[hourKey] = 0;
       unavailableMessage ||= `O horário ${hour}h está bloqueado pelo administrador.`;
       continue;
     }
@@ -326,6 +329,7 @@ async function checkAvailability(db, body) {
         && duplicateFreeTeamCounts.some(counts => counts[hourKey] > 0)) {
       duplicateTeamConflict = true;
       availabilityByHour[hourKey] = false;
+      remainingByHour[hourKey] = 0;
       unavailableMessage ||= "Este time já está inscrito neste horário do Treino Gratuito. Escolha outro horário.";
       continue;
     }
@@ -335,7 +339,9 @@ async function checkAvailability(db, body) {
         && ["2024-11-22", "2024-11-23", "2025-11-22", "2025-11-23"].includes(date)) defaultCapacity = 3;
     const capacity = Number(config?.vagas) > 0 ? Number(config.vagas) : defaultCapacity;
     const extra = relevantOverrides.reduce((total, record) => total + Math.max(0, Number(record.extraOccupied) || 0), 0);
-    const available = (counts[hour] || 0) + extra + numberOfTeams <= capacity;
+    const remaining = Math.max(0, capacity - (counts[hour] || 0) - extra);
+    const available = remaining >= numberOfTeams;
+    remainingByHour[hourKey] = remaining;
     availabilityByHour[hourKey] = available;
     if (!available) {
       const participantLabel = isSoloEvent
@@ -350,6 +356,7 @@ async function checkAvailability(db, body) {
     available,
     ...(duplicateTeamConflict ? { reason: "duplicate_team" } : {}),
     availabilityByHour,
+    remainingByHour,
     ...(unavailableMessage ? { message: unavailableMessage } : {}),
     allocation: { slotCountsByHour, maxSlotsByHour, occupiedByHour, duplicateCounts },
   };

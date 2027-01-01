@@ -94,6 +94,7 @@
             <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionAffiliates',this)"><i class="fas fa-handshake"></i><span>Afiliados</span></button></li>
             <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionAffiliateSales',this)"><i class="fas fa-dollar-sign"></i><span>Comissões</span></button></li>
             <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionAffiliatePayouts',this)"><i class="fas fa-money-bill-wave"></i><span>Saques</span></button></li>
+            <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionSellerTraining',this)"><i class="fas fa-graduation-cap"></i><span>Treinamento</span></button></li>
             <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionSellerCentral',this)"><i class="fas fa-store"></i><span>Central de Vendedores</span></button></li>
             <li><button class="sidebar-link" data-page="financeiro" onclick="adminNav('financeiro','sectionPasseBooyah',this)"><i class="fas fa-id-card"></i><span>Passe Booyah</span></button></li>
         </ul>
@@ -112,6 +113,7 @@
 
         <p class="sidebar-section-label">Operações</p>
         <ul class="sidebar-menu">
+            <li><button class="sidebar-link" data-page="operacoes" onclick="adminNav('operacoes','sectionRoomCreation',this)"><i class="fas fa-gamepad"></i><span>Criação de Salas</span></button></li>
             <li><button class="sidebar-link" data-page="operacoes" onclick="adminNav('operacoes','sectionRanking',this)"><i class="fas fa-trophy"></i><span>Ranking</span></button></li>
             <li><button class="sidebar-link" data-page="operacoes" onclick="adminNav('operacoes','sectionFreefireScoring',this)"><i class="fas fa-crosshairs"></i><span>Placar Free Fire</span></button></li>
             <li><button class="sidebar-link" data-page="operacoes" onclick="adminNav('operacoes','sectionSpecLogos',this)"><i class="fas fa-images"></i><span>Logos para SPEC</span></button></li>
@@ -1131,12 +1133,13 @@
                         <form id="sellerOrderForm" class="hidden rounded-xl border border-gray-200 p-4 space-y-3">
                             <h3 class="font-bold text-gray-800">Nova venda</h3>
                             <div class="grid sm:grid-cols-2 gap-3">
-                                <label class="block text-xs font-semibold text-gray-600">Nome do time
-                                    <input id="sellerTeamName" required maxlength="120" autocomplete="organization" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                                </label>
-                                <label class="block text-xs font-semibold text-gray-600">Telefone do cliente
+                                <label class="block text-xs font-semibold text-gray-600">TELEFONE DO CLIENTE
                                     <input id="sellerCustomerPhone" required maxlength="40" autocomplete="tel" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
                                 </label>
+                            <div role="group" aria-labelledby="sellerTeamNamesHeading">
+                                <span id="sellerTeamNamesHeading" class="mb-1 block text-xs font-semibold text-gray-600">NOME DO TIME</span>
+                                <div id="sellerTeamNamesContainer" role="group" aria-label="Nome de cada time inscrito" class="grid sm:grid-cols-2 gap-3"></div>
+                            </div>
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h4 class="text-sm font-bold text-gray-700">Eventos e horários desta cobrança</h4>
@@ -1145,7 +1148,7 @@
                                 </button>
                             </div>
                             <div id="sellerOrderItems" class="space-y-3"></div>
-                            <p class="text-xs text-gray-500">Marque um ou mais horários. A quantidade de vagas será aplicada a cada horário. O mesmo nome do time e telefone serão usados em todos os itens. Máximo de 20 vagas por cobrança. O Pix usa o e-mail cadastrado na conta do vendedor.</p>
+                            <p class="text-xs text-gray-500">Marque um ou mais horários e informe o nome de cada time inscrito. A quantidade de vagas será aplicada a cada horário. Máximo de 20 vagas por cobrança. O Pix usa o e-mail cadastrado na conta do vendedor.</p>
                             <div id="sellerOrderSummary" role="status" aria-live="polite" class="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2 text-sm text-gray-600">Selecione um evento para ver o valor.</div>
                             <button id="sellerCreateOrderButton" type="submit" class="w-full rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2.5 text-sm font-bold">
                                 Gerar Pix e abrir pedido
@@ -1281,7 +1284,7 @@
                         </div>
                         <div class="overflow-x-auto"><table class="w-full min-w-[960px] table-fixed text-xs">
                             <thead><tr class="border-b text-left text-gray-500"><th class="w-[10%] py-2 px-2">Data</th><th class="w-[14%] py-2 px-2">Vendedor</th><th class="w-[15%] py-2 px-2">Cliente</th><th class="w-[23%] py-2 px-2">Pedido</th><th class="w-[9%] py-2 px-2">Total</th><th class="w-[12%] py-2 px-2">Comissão</th><th class="w-[9%] py-2 px-2">Pagamento</th><th class="w-[8%] py-2 px-2">Inscrição</th></tr></thead>
-                            <tbody id="sellerAdminOrdersTableBody"><tr><td colspan="8" class="py-5 text-center text-gray-400">Carregando...</td></tr></tbody>
+                            <tbody id="sellerAdminOrdersTableBody"><tr><td colspan="9" class="py-5 text-center text-gray-400">Carregando...</td></tr></tbody>
                         </table></div>
                         <div id="sellerAdminOrdersPagination" class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600" aria-live="polite"></div>
                     </div>
@@ -1312,6 +1315,53 @@
                     </div>
                 </div>
             </section>
+            <section id="sectionSellerTraining" class="hidden bg-white border border-gray-200 rounded-2xl p-4 md:p-6 mb-8" style="display:none">
+                <div class="mb-5">
+                    <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-graduation-cap text-blue-600 mr-2"></i>Treinamento do Vendedor</h2>
+                    <p class="text-sm text-gray-500 mt-1">Assista às aulas e confirme que leu as regras para liberar sua Central de Vendedores.</p>
+                </div>
+                <div id="sellerTrainingStatus" class="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900" role="status" aria-live="polite">Carregando o treinamento...</div>
+                <div id="sellerTrainingLessons" class="space-y-4"></div>
+                <section id="sellerTrainingRules" class="hidden mt-6 rounded-xl border border-orange-200 bg-orange-50/60 p-4 md:p-5">
+                    <h3 class="text-lg font-bold text-gray-900">Regulamento de Conduta — Plataforma Freitas</h3>
+                    <p class="mt-1 text-sm text-gray-600">Leia as regras e role até o final. A caixa será liberada depois das aulas e da leitura.</p>
+                    <div class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
+                        <h4 class="font-bold text-sm text-blue-950">Passo a passo para atender o cliente</h4>
+                        <p class="mt-1 text-sm leading-6 text-blue-900">Antes de gerar o Pix, confirme e use estas informações para preencher a ficha da compra:</p>
+                        <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-blue-900">
+                            <li>Pergunte o nome do time.</li>
+                            <li>Peça a logo somente para eventos Modo Liga ou Campeonatos que tenham banner de confirmação.</li>
+                            <li>Pergunte qual é o horário desejado para jogar.</li>
+                            <li>Preencha a ficha do Pix com o nome do time, a logo quando necessária e o horário escolhido pelo cliente.</li>
+                        </ol>
+                    </div>
+                    <div class="mt-3 rounded-lg border-2 border-red-300 bg-red-50 p-4 text-sm text-red-900" role="note">
+                        <p class="font-extrabold uppercase tracking-wide">Regra essencial sobre pagamentos</p>
+                        <p class="mt-1 font-bold">Nunca use nem envie ao cliente o Pix pessoal do vendedor. Gere e envie somente o Pix criado pelo fluxo oficial da Plataforma Freitas.</p>
+                    </div>
+                    <ol class="mt-4 list-decimal space-y-2 pl-5 text-sm leading-6 text-gray-700">
+                        <li>Passe informações corretas sobre preços, eventos, datas e disponibilidade. Não prometa uma vaga antes da confirmação do pedido e do pagamento.</li>
+                        <li>Registre as vendas pelos canais autorizados. Nunca use ou envie ao cliente o Pix pessoal do vendedor. Gere a cobrança somente pelo fluxo oficial da Plataforma Freitas e não confirme uma venda apenas com um comprovante enviado pelo cliente.</li>
+                        <li>Atenda com respeito e profissionalismo. Não faça spam, pressão, ameaças, ofensas ou discriminação.</li>
+                        <li>Proteja os dados dos clientes. Peça somente o necessário e nunca solicite senhas, códigos de verificação ou dados de acesso.</li>
+                        <li>Proteja sua conta. Não compartilhe seu acesso e comunique à organização qualquer atividade suspeita.</li>
+                        <li>Não manipule pedidos ou comissões. São proibidos pedidos falsos ou duplicados, tentativas de contornar limites e o uso da conta de outro vendedor.</li>
+                        <li>As comissões de vendas pagas ficam disponíveis automaticamente. O saque mínimo é de R$ 30,00; o valor solicitado fica reservado para análise e transferência manual.</li>
+                        <li>Encaminhe dúvidas sobre pagamento, cancelamento, estorno ou exceções à organização. Não prometa reembolsos ou condições especiais sem autorização.</li>
+                        <li>Use materiais aprovados e não altere preços, regras ou informações oficiais ao divulgar os eventos.</li>
+                    </ol>
+                    <div id="sellerTrainingRulesEnd" class="h-1" aria-hidden="true"></div>
+                    <label class="mt-5 flex items-start gap-3 rounded-lg border border-orange-200 bg-white p-3 text-sm font-semibold text-gray-800">
+                        <input id="sellerTrainingRulesAccepted" type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-600">
+                        <span>Li e estou de acordo com as regras da Plataforma Freitas.</span>
+                    </label>
+                    <p id="sellerTrainingRulesError" class="mt-2 hidden text-sm text-red-700" role="alert"></p>
+                </section>
+                <div id="sellerTrainingComplete" class="hidden mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
+                    Treinamento concluído. A Central de Vendedores está liberada.
+                </div>
+            </section>
+
 
             <!-- Seção: Painel do Afiliado (Acesso Restrito) -->
             <div id="sectionAffiliatePanel" class="hidden bg-white border border-gray-200 rounded-xl p-6 mb-8">
@@ -1698,6 +1748,24 @@
 
             <!-- ===== PAGE: OPERAÇÕES ===== -->
             <div id="page-operacoes" class="admin-page hidden">
+            <section id="sectionRoomCreation" class="mt-6 rounded-xl border border-indigo-100 bg-white p-5 sm:p-6 shadow-sm" style="display:none" aria-label="Criação de Salas">
+                <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h1 class="flex items-center gap-2 text-lg font-bold text-gray-900"><i class="fas fa-gamepad text-indigo-600"></i>Criação de Salas</h1>
+                        <p class="mt-1 max-w-2xl text-sm text-gray-600">Escolha um evento para criar ou consultar as salas Lobbito. A partida começa somente quando a equipe iniciar manualmente.</p>
+                    </div>
+                    <button id="roomCreationRefresh" type="button" onclick="loadRoomCreationEvents(true)" class="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                        <i class="fas fa-sync-alt mr-1"></i>Atualizar eventos
+                    </button>
+                </div>
+                <div class="mb-4 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs leading-5 text-indigo-900">
+                    O ID e a senha ficam disponíveis somente para CEO, Gerente, Staff e Moderador autorizados. A criação confirmada consome cota da Lobbito; os clientes não recebem essas credenciais pelo site.
+                </div>
+                <div id="roomCreationEventsList" class="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-live="polite">
+                    <div class="col-span-full py-8 text-center text-sm text-gray-400"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando eventos...</div>
+                </div>
+            </section>
+
 
             <section id="sectionSpecLogos" class="mt-6" style="display:none" aria-label="Logos para SPEC">
                 <div id="specLogosRoot"></div>
@@ -2014,7 +2082,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="js/admin-read-control.js"></script>
     <script src="js/brasilia-time.js?v=brasilia-schedule-1"></script>
-    <script src="admin.js?v=camp-season-8-sales-grouping-1&linked-team-logo-preview=20261230-v1&free-training-url=20261230-v1&role-access=20261231-v1&freefire-slot-evidence=34&seller-pix-key-type=20261231-v1&matchresult-obs-multi-target=20261231-v9"></script>
+    <script src="admin.js?v=camp-season-8-sales-grouping-1&linked-team-logo-preview=20261230-v1&free-training-url=20261230-v1&role-access=20261231-v1&freefire-slot-evidence=34&seller-pix-key-type=20261231-v1&matchresult-obs-multi-target=20261231-v9">&seller-training=20270101-v1&room-creation-menu=20270101-v1"></script>
     <script type="module" src="js/admin-market-reports.mjs"></script>
 
     <!-- Sidebar / Page Router -->
@@ -2110,27 +2178,28 @@
             if (sectionId) scrollToSection(sectionId);
         }
 
-        var rankingOperationSectionIds = [
+        var focusedOperationSectionIds = [
             'sectionFreefireScoring',
+            'sectionRoomCreation',
             'sectionRanking',
         ];
-        function syncRankingOperationSection() {
+        function syncFocusedOperationSection() {
             var activeSection = window._activeAdminSection;
-            var isRankingOperation = window._activeAdminPage === 'operacoes'
-                && rankingOperationSectionIds.includes(activeSection)
+            var isFocusedOperation = window._activeAdminPage === 'operacoes'
+                && focusedOperationSectionIds.includes(activeSection)
                 && (window._adminAllowedSections || []).includes(activeSection);
-            rankingOperationSectionIds.forEach(function(id) {
+            focusedOperationSectionIds.forEach(function(id) {
                 var section = document.getElementById(id);
                 if (!section) return;
-                section.style.display = isRankingOperation && id === activeSection ? '' : 'none';
+                section.style.display = isFocusedOperation && id === activeSection ? '' : 'none';
             });
         }
-        window.addEventListener('admin:sectionchange', syncRankingOperationSection);
+        window.addEventListener('admin:sectionchange', syncFocusedOperationSection);
 
         /* Navigate: update hash → triggers hashchange → showPage */
         window.adminNav = function(page, sectionId, btn) {
             if (String(window.adminRoleLower || '').toLowerCase().trim() === 'vendedor'
-                && sectionId !== 'sectionSellerCentral') {
+                && !['sectionSellerCentral', 'sectionSellerTraining'].includes(sectionId)) {
                 page = 'financeiro';
                 sectionId = 'sectionSellerCentral';
                 btn = document.querySelector('.sidebar-link[onclick*="sectionSellerCentral"]') || btn;
@@ -2999,6 +3068,86 @@
         </div>
     </div>
 </div>
+<!-- Modal: Salas criadas pela API Lobbito -->
+<div id="lobbitoRoomsModal" class="fixed inset-0 bg-black bg-opacity-60 z-[60] hidden items-center justify-center p-3 sm:p-4"
+     role="dialog" aria-modal="true" aria-labelledby="lobbitoRoomsHeading"
+     onclick="if(event.target===this)closeLobbitoRoomsModal()">
+    <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl">
+        <div class="flex items-start justify-between gap-4 mb-4">
+            <div>
+                <h3 id="lobbitoRoomsHeading" class="font-bold text-lg text-gray-900 flex items-center gap-2">
+                    <i class="fas fa-gamepad text-indigo-600"></i>Salas Lobbito
+                </h3>
+                <p class="mt-1 text-sm text-gray-600">Evento: <strong id="lobbitoRoomsEventName" class="text-gray-900"></strong></p>
+            </div>
+            <button type="button" onclick="closeLobbitoRoomsModal()" aria-label="Fechar salas Lobbito" class="text-gray-400 hover:text-gray-700 text-xl">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <input type="hidden" id="lobbitoRoomsEventId">
+        <div class="rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2.5 text-xs leading-5 text-indigo-900">
+            A criação pode consumir uma unidade da cota Lobbito. Esta ação não inicia a partida. O ID e a senha ficam somente neste painel para a equipe; o site não os entrega aos clientes.
+        </div>
+
+        <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+                <label for="lobbitoRoomDate" class="mb-1 block text-xs font-semibold text-gray-700">Data do evento</label>
+                <input id="lobbitoRoomDate" type="date" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label for="lobbitoRoomSchedule" class="mb-1 block text-xs font-semibold text-gray-700">Horário</label>
+                <input id="lobbitoRoomSchedule" type="text" maxlength="32" placeholder="Ex.: 19h" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label for="lobbitoRoomLabel" class="mb-1 block text-xs font-semibold text-gray-700">Identificação da sala</label>
+                <input id="lobbitoRoomLabel" type="text" maxlength="60" value="Principal" placeholder="Ex.: Queda 1" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                <p class="mt-1 text-[11px] text-gray-500">Use “Queda 1”, “Queda 2” etc. para distinguir salas do mesmo horário.</p>
+            </div>
+            <div>
+                <label for="lobbitoApiRoomName" class="mb-1 block text-xs font-semibold text-gray-700">Nome dentro do jogo (opcional)</label>
+                <input id="lobbitoApiRoomName" type="text" maxlength="15" value="FREITAS" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label for="lobbitoRoomMode" class="mb-1 block text-xs font-semibold text-gray-700">Modo Battle Royale</label>
+                <select id="lobbitoRoomMode" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                    <option value="br-solo">Battle Royale — Solo</option>
+                    <option value="br-duo">Battle Royale — Duo</option>
+                    <option value="br-squad">Battle Royale — Squad</option>
+                </select>
+            </div>
+            <div>
+                <label for="lobbitoMaxPlayers" class="mb-1 block text-xs font-semibold text-gray-700">Jogadores na sala</label>
+                <select id="lobbitoMaxPlayers" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                    <option value="20">20 jogadores</option>
+                    <option value="32">32 jogadores</option>
+                    <option value="48" selected>48 jogadores</option>
+                </select>
+            </div>
+        </div>
+        <p class="mt-2 text-xs text-gray-500">O placar e o resultado automático ficam ativados. O mapa usa a configuração padrão da Lobbito nesta primeira versão.</p>
+
+        <div class="mt-4 flex flex-wrap gap-2">
+            <button id="lobbitoRoomCreateButton" type="button" onclick="createLobbitoRoom()"
+                class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-wait disabled:opacity-60">
+                <i class="fas fa-plus-circle mr-1"></i>Criar sala na Lobbito
+            </button>
+            <button type="button" onclick="loadLobbitoRooms()"
+                class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                <i class="fas fa-sync-alt mr-1"></i>Atualizar lista
+            </button>
+        </div>
+        <div id="lobbitoRoomsStatus" class="hidden mt-3" role="status" aria-live="polite"></div>
+
+        <section class="mt-5 border-t border-gray-200 pt-4">
+            <h4 class="mb-3 text-sm font-bold text-gray-900">Salas deste evento</h4>
+            <div id="lobbitoRoomsList" class="space-y-3" aria-live="polite">
+                <div class="py-5 text-center text-sm text-gray-400">Abra o evento para carregar as salas.</div>
+            </div>
+        </section>
+    </div>
+</div>
+
 
 <!-- Modal: faturamento mensal — fora de grids e contêineres com transformação -->
 <div id="monthSalesModal" class="month-sales-overlay" hidden

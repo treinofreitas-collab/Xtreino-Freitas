@@ -17,7 +17,8 @@ const sellerSpecTestBucket = {
       const { path: _path, ...metadata } = sellerLogoTestMetadata;
       return [clone(metadata)];
     },
-    exists: async () => [false],
+    exists: async () => [path === "seller-training/seller-panel-basics-v1.mp4"],
+    getSignedUrl: async () => [`https://storage.example.test/${encodeURIComponent(path)}?signature=test`],
   }),
 };
 firebase.getAdmin = () => ({
@@ -29,6 +30,8 @@ firebase.getAdmin = () => ({
 const {
   calculateCommissionCents,
   normalizeRole,
+  SELLER_TRAINING_LESSONS,
+  SELLER_TRAINING_RULES_VERSION,
   safeEventPrice,
   sellerSlotHasPassed,
   sellerCentralAction,
@@ -41,6 +44,17 @@ function clone(value) {
 
 function makeDatabase(seed = {}, { rejectFilteredOrdering = false } = {}) {
   const records = new Map(Object.entries(clone(seed)));
+  for (const [userPath, user] of records) {
+    if (!userPath.startsWith("users/") || normalizeRole(user?.role) !== "vendedor") continue;
+    const uid = userPath.slice("users/".length);
+    const profilePath = `seller_profiles/${uid}`;
+    const profile = records.get(profilePath) || {};
+    if (!Object.hasOwn(profile, "trainingCompletedLessonIds")) {
+      profile.trainingCompletedLessonIds = SELLER_TRAINING_LESSONS.map(lesson => lesson.id);
+      profile.trainingRulesAcceptedVersion = SELLER_TRAINING_RULES_VERSION;
+    }
+    records.set(profilePath, profile);
+  }
 
   function snapshot(path) {
     const ref = document(path);
@@ -170,6 +184,110 @@ test("seller dashboard avoids composite indexes, sorts sales newest first, and b
     sellerCentralAction(database, "vendor-a", { action: "admin-dashboard" }),
     error => error.statusCode === 403,
   );
+});
+
+test("seller training must be completed and accepted before Central actions", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "users/manager-a": { role: "gerente" },
+    "seller_profiles/vendor-a": {
+      active: true,
+      trainingCompletedLessonIds: [],
+    },
+    "seller_wallets/vendor-a": {
+      pendingCents: 0, availableCents: 5000, processingCents: 0, paidCents: 0, refundDebtCents: 0,
+    },
+  });
+  const status = await sellerCentralAction(database, "vendor-a", { action: "seller-training-status" });
+  assert.equal(status.lessons.length, 1);
+  assert.equal(status.lessons[0].title, "Como usar o Painel de Vendedor?");
+  assert.match(status.lessons[0].videoUrl, /^https:\/\/storage\.example\.test\//);
+  assert.equal(status.isComplete, false);
+  await assert.rejects(
+    sellerCentralAction(database, "manager-a", { action: "seller-training-status" }),
+    error => error.statusCode === 403,
+  );
+
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" }),
+    error => error.statusCode === 403 && error.code === "seller_training_required",
+  );
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "request-withdrawal", amount: 30, pixKey: "seller-key", pixKeyType: "email",
+    }),
+    error => error.statusCode === 403 && error.code === "seller_training_required",
+  );
+  for (const payload of [
+    { action: "seller-order-access", orderId: "order-a" },
+    { action: "seller-order-statuses", orderIds: [] },
+    { action: "seller-available-hours", eventId: "event-a", date: "2026-12-31", quantity: 1 },
+    { action: "create-order", fulfillment: "booking" },
+  ]) {
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", payload),
+      error => error.statusCode === 403 && error.code === "seller_training_required",
+      payload.action,
+    );
+  }
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-training-accept-rules", rulesVersion: SELLER_TRAINING_RULES_VERSION,
+    }),
+    error => error.statusCode === 409 && error.code === "seller_training_incomplete",
+  );
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-training-complete-lesson", lessonId: "unknown",
+    }),
+    error => error.statusCode === 404,
+  );
+  const lessonId = SELLER_TRAINING_LESSONS[0].id;
+  const lesson = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-training-complete-lesson",
+    lessonId,
+  });
+  assert.equal(lesson.allLessonsComplete, true);
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "seller-training-accept-rules", rulesVersion: "old-version",
+    }),
+    error => error.statusCode === 409,
+  );
+  const accepted = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-training-accept-rules",
+    rulesVersion: SELLER_TRAINING_RULES_VERSION,
+  });
+  assert.equal(accepted.isComplete, true);
+  assert.equal(database.read("seller_profiles/vendor-a").trainingRulesAcceptedVersion, SELLER_TRAINING_RULES_VERSION);
+  assert.ok(database.read("seller_profiles/vendor-a").trainingRulesAcceptedAt instanceof Date);
+  const dashboard = await sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" });
+  assert.equal(dashboard.profile.active, true);
+});
+
+test("seller training requires reaccepting the updated seller guidance", async () => {
+  const lessonId = SELLER_TRAINING_LESSONS[0].id;
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "seller_profiles/vendor-a": {
+      active: true,
+      trainingCompletedLessonIds: [lessonId],
+      trainingRulesAcceptedVersion: "v2",
+    },
+  });
+
+  const status = await sellerCentralAction(database, "vendor-a", { action: "seller-training-status" });
+  assert.equal(status.isComplete, false);
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", { action: "seller-dashboard" }),
+    error => error.statusCode === 403 && error.code === "seller_training_required",
+  );
+
+  const accepted = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-training-accept-rules",
+    rulesVersion: SELLER_TRAINING_RULES_VERSION,
+  });
+  assert.equal(accepted.isComplete, true);
 });
 
 test("seller access links require an active seller and an approved booking order", async () => {
@@ -484,6 +602,7 @@ test("seller hour lookup includes only configured public slots that remain avail
     action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 1,
   });
   assert.deepEqual(result.hours, [0, 14, 18, 19, 20, 21, 22, 23]);
+  assert.equal(result.remainingByHour["18"], 1);
   const fullForTwo = await sellerCentralAction(database, "vendor-a", {
     action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 2,
   });
@@ -503,7 +622,40 @@ test("seller hours expire after the start minute in Brasília time", () => {
   assert.equal(sellerSlotHasPassed("2026-12-13", "00:00", new Date("2026-12-12T22:01:00.000Z")), false);
 });
 
-test("booking order repeats one team name for every vacancy and uses the seller account email for Pix", async () => {
+test("seller hour lookup returns remaining capacity after bookings and date adjustments", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor", email: "a@example.com" },
+    "seller_profiles/vendor-a": { active: true },
+    "adminEvents/event-a": {
+      eventType: "modo-liga", name: "Treino Modo Liga", status: "Aberto", entrada: "PAGO", preco: 3, vagas: 12,
+    },
+    "registrations/paid-1": {
+      eventType: "modo-liga", adminEventId: "event-a", date: "2099-01-01", schedule: "19h", status: "paid",
+    },
+    "registrations/paid-2": {
+      eventType: "modo-liga", adminEventId: "event-a", date: "2099-01-01", schedule: "19h", status: "confirmed",
+    },
+    "registrations/paid-3": {
+      eventType: "modo-liga", adminEventId: "event-a", date: "2099-01-01", schedule: "19h", status: "approved",
+    },
+    "registrations/pending": {
+      eventType: "modo-liga", adminEventId: "event-a", date: "2099-01-01", schedule: "19h", status: "pending",
+    },
+    "schedule_overrides/extra": {
+      eventType: "modo-liga", date: "2099-01-01", hour: "19h", extraOccupied: 2,
+    },
+  });
+
+  const result = await sellerCentralAction(database, "vendor-a", {
+    action: "seller-available-hours", eventId: "event-a", date: "2099-01-01", quantity: 1,
+  });
+
+  assert.ok(result.hours.includes(19));
+  assert.equal(result.remainingByHour["19"], 7);
+  assert.equal(result.remainingByHour["20"], 12);
+});
+
+test("booking order preserves a distinct team name for each vacancy", async () => {
   database = makeDatabase({
     "users/vendor-a": { role: "vendedor", email: "vendedor@example.com" },
     "seller_profiles/vendor-a": { active: true, commissionRate: 25 },
@@ -533,19 +685,22 @@ test("booking order repeats one team name for every vacancy and uses the seller 
     const result = await sellerCentralAction(database, "vendor-a", {
       action: "create-order",
       requestId: "booking_request_123456",
-      eventId: "event-a",
       fulfillment: "booking",
-      teamName: "Team Freitas",
       customerPhone: "11999990000",
-      quantity: 2,
-      date: "2099-01-01",
-      hour: "14",
+      items: [{
+        eventId: "event-a",
+        date: "2099-01-01",
+        hour: "14",
+        quantity: 2,
+        teamNames: ["Team Freitas Alpha", "Team Freitas Bravo"],
+      }],
     });
     const order = database.read(`seller_orders/${result.reference}`);
     const registrations = [1, 2].map(index => database.read(`registrations/${result.reference}_${index}`));
-    assert.deepEqual(order.teamNames, ["Team Freitas", "Team Freitas"]);
-    assert.deepEqual(registrations.map(registration => registration.teamName), ["Team Freitas", "Team Freitas"]);
+    assert.deepEqual(order.teamNames, ["Team Freitas Alpha", "Team Freitas Bravo"]);
+    assert.deepEqual(registrations.map(registration => registration.teamName), ["Team Freitas Alpha", "Team Freitas Bravo"]);
     assert.equal(order.customerEmail, "");
+    assert.equal(order.customerName, "Team Freitas Alpha");
     assert.equal(order.customerPhone, "11999990000");
     assert.equal(paymentRequest.payer.email, "vendedor@example.com");
     assert.equal(result.amountCents, 1000);
@@ -556,6 +711,29 @@ test("booking order repeats one team name for every vacancy and uses the seller 
     if (previousSecret === undefined) delete process.env.MP_WEBHOOK_SECRET;
     else process.env.MP_WEBHOOK_SECRET = previousSecret;
   }
+});
+
+test("booking order requires one team name per vacancy", async () => {
+  database = makeDatabase({
+    "users/vendor-a": { role: "vendedor" },
+    "seller_profiles/vendor-a": { active: true },
+    "adminEvents/event-a": {
+      name: "Treino Freitas", eventType: "xtreino-tokens", status: "Aberto", entrada: "PAGO", preco: 5, vagas: 12,
+    },
+  });
+  await assert.rejects(
+    sellerCentralAction(database, "vendor-a", {
+      action: "create-order",
+      requestId: "missing_team_names_1234",
+      fulfillment: "booking",
+      customerPhone: "11999990000",
+      items: [{
+        eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 2,
+        teamNames: ["Only One Team"],
+      }],
+    }),
+    error => error.statusCode === 400 && /nome de time para cada vaga/.test(error.message),
+  );
 });
 
 test("seller combines different events and hours in one Pix with per-item reservations", async () => {
@@ -595,12 +773,11 @@ test("seller combines different events and hours in one Pix with per-item reserv
       action: "create-order",
       requestId: "multi_booking_12345",
       fulfillment: "booking",
-      teamName: "Squad Freitas",
       customerPhone: "11999990000",
       items: [
-        { eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 2 },
-        { eventId: "event-a", date: "2099-01-01", hour: "15", quantity: 1 },
-        { eventId: "event-b", date: "2099-01-02", hour: "16", quantity: 1 },
+        { eventId: "event-a", date: "2099-01-01", hour: "14", quantity: 2, teamNames: ["Squad A", "Squad B"] },
+        { eventId: "event-a", date: "2099-01-01", hour: "15", quantity: 1, teamNames: ["Squad C"] },
+        { eventId: "event-b", date: "2099-01-02", hour: "16", quantity: 1, teamNames: ["Squad D"] },
       ],
     };
     const result = await sellerCentralAction(database, "vendor-a", body);
@@ -612,7 +789,7 @@ test("seller combines different events and hours in one Pix with per-item reserv
     assert.equal(order.itemCount, 3);
     assert.deepEqual(order.items.map(item => item.amountCents), [1000, 500, 750]);
     assert.equal(order.registrationIds.length, 4);
-    assert.deepEqual(order.teamNames, ["Squad Freitas", "Squad Freitas", "Squad Freitas", "Squad Freitas"]);
+    assert.deepEqual(order.teamNames, ["Squad A", "Squad B", "Squad C", "Squad D"]);
     assert.equal(paymentRequest.transaction_amount, 22.5);
     assert.equal(paymentRequest.payer.email, "vendedor@example.com");
     assert.match(paymentRequest.description, /Treino Freitas \+ Arena BMX/);
@@ -620,10 +797,10 @@ test("seller combines different events and hours in one Pix with per-item reserv
     assert.deepEqual(registrations.map(registration => [
       registration.adminEventId, registration.date, registration.hour, registration.teamName,
     ]), [
-      ["event-a", "2099-01-01", "14:00", "Squad Freitas"],
-      ["event-a", "2099-01-01", "14:00", "Squad Freitas"],
-      ["event-a", "2099-01-01", "15:00", "Squad Freitas"],
-      ["event-b", "2099-01-02", "16:00", "Squad Freitas"],
+      ["event-a", "2099-01-01", "14:00", "Squad A"],
+      ["event-a", "2099-01-01", "14:00", "Squad B"],
+      ["event-a", "2099-01-01", "15:00", "Squad C"],
+      ["event-b", "2099-01-02", "16:00", "Squad D"],
     ]);
     assert.ok(registrations.every(registration => registration.external_reference === result.reference));
 
@@ -1096,16 +1273,23 @@ test("seller Modo Liga letter is reserved in the same SPEC checkout as its uploa
   const previousSecret = process.env.MP_WEBHOOK_SECRET;
   process.env.MP_ACCESS_TOKEN = "test-access";
   process.env.MP_WEBHOOK_SECRET = "test-webhook";
-  global.fetch = async () => ({
-    ok: true,
-    json: async () => ({
-      id: 54322,
-      status: "pending",
-      point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
-    }),
-  });
+  const idempotencyKeys = [];
+  let paymentAttempts = 0;
+  global.fetch = async (_url, options) => {
+    idempotencyKeys.push(options.headers["X-Idempotency-Key"]);
+    paymentAttempts += 1;
+    if (paymentAttempts <= 2) throw new TypeError("fetch failed");
+    return {
+      ok: true,
+      json: async () => ({
+        id: 54322,
+        status: "pending",
+        point_of_interaction: { transaction_data: { qr_code: "pix-code", qr_code_base64: "cXJjb2Rl" } },
+      }),
+    };
+  };
   try {
-    const result = await sellerCentralAction(database, "vendor-a", {
+    const request = {
       action: "create-order",
       requestId,
       fulfillment: "booking",
@@ -1120,7 +1304,18 @@ test("seller Modo Liga letter is reserved in the same SPEC checkout as its uploa
         teamLogoUrl,
         modoLigaSpecLetter: "A",
       }],
-    });
+    };
+    await assert.rejects(
+      sellerCentralAction(database, "vendor-a", request),
+      error => error.statusCode === 502
+        && error.code === "MP_CONNECTION_FAILED"
+        && /pedido e a logo foram preservados/i.test(error.message),
+    );
+    const existingOrderPath = database.paths().find(path => path.startsWith("seller_orders/"));
+    assert.equal(database.read(existingOrderPath).paymentStatus, "creating");
+    assert.equal(database.paths().filter(path => path.startsWith("registrations/")).length, 1);
+
+    const result = await sellerCentralAction(database, "vendor-a", request);
     const order = database.read(`seller_orders/${result.reference}`);
     const registration = database.read(`registrations/${result.reference}_1`);
     const checkout = database.read(`purchase_checkouts/${result.reference}`);
@@ -1129,6 +1324,9 @@ test("seller Modo Liga letter is reserved in the same SPEC checkout as its uploa
     assert.equal(registration.teamLogoUrl, teamLogoUrl);
     assert.equal(checkout.modoLigaSpecClaims[0].letter, "A");
     assert.equal(database.read("modo_liga_spec_letter_locks/2099-01-01_18_A").status, "pending");
+    assert.equal(paymentAttempts, 3);
+    assert.equal(database.paths().filter(path => path.startsWith("registrations/")).length, 1);
+    assert.equal(new Set(idempotencyKeys).size, 1);
   } finally {
     global.fetch = originalFetch;
     sellerLogoTestMetadata = null;

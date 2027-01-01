@@ -6,6 +6,8 @@ let campSemifinalLinks = {};
 let campSemifinalLinksLoaded = false;
 let cachedAdminEventNameMap = null;
 let currentAdminRoleUnsubscribe = null;
+let sellerTrainingState = null;
+let sellerTrainingRulesObserver = null;
 let currentAdminRoleGeneration = 0;
 
 const adminReportCache = window.AdminReadControl.createReadCache();
@@ -317,6 +319,9 @@ window.showWarningToast = function(message, title = 'Atenção') {
   // Security: Show dashboard
   function showDashboard(userRole) {
     const normalizedRole = String(userRole || '').toLowerCase().trim();
+    window._sellerTrainingComplete = null;
+    window._sellerTrainingInitialRoute = normalizedRole === 'vendedor';
+    sellerTrainingState = null;
     window.adminRoleLower = normalizedRole;
     authGate.classList.add('hidden');
     // Aplicar permissões ANTES de exibir o dashboard — evita flash de conteúdo não autorizado
@@ -340,7 +345,7 @@ window.showWarningToast = function(message, title = 'Atenção') {
           'sectionSellerCentral',
           'sectionPasseBooyah','sectionHighlights','sectionNews',
           'sectionProducts','sectionEvents','sectionMarketReports','sectionShirtOrders',
-          'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionFreefireScoring','sectionSpecLogos',
+          'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionRoomCreation','sectionFreefireScoring','sectionSpecLogos',
           'sectionRanking'],
     // SOCIO: tudo, somente visualização (sem reset)
     socio: ['sectionKPIs','sectionFilters','sectionCharts','sectionUsers','sectionOrders',
@@ -356,18 +361,18 @@ window.showWarningToast = function(message, title = 'Atenção') {
               'sectionSellerCentral','sectionPasseBooyah',
               'sectionHighlights','sectionNews','sectionProducts','sectionEvents',
               'sectionShirtOrders','sectionSchedules','sectionEventLinks',
-              'sectionAdminHistory','sectionFreefireScoring','sectionSpecLogos',
+              'sectionAdminHistory','sectionRoomCreation','sectionFreefireScoring','sectionSpecLogos',
               'sectionRanking'],
     // DESIGNER: apenas conteúdo (destaques, notícias, produtos, eventos) — sem camisas, sem horários
     designer: ['sectionHighlights','sectionNews','sectionProducts','sectionEvents'],
     // VENDEDOR: somente a Central de Vendedores
-    vendedor: ['sectionSellerCentral'],
+    vendedor: ['sectionSellerCentral','sectionSellerTraining'],
     // ADMIN: placar do Free Fire e ferramentas do Ranking
     admin: ['sectionFreefireScoring','sectionRanking'],
-    // STAFF: eventos
-    staff: ['sectionEvents'],
+    // STAFF: eventos e criação manual de salas
+    staff: ['sectionEvents','sectionRoomCreation'],
     // MODERADOR: igual ao staff
-    moderador: ['sectionEvents'],
+    moderador: ['sectionEvents','sectionRoomCreation'],
     // OPERADOR: mesmo acesso do vendedor (sem aba principal)
     operador: ['sectionUsers','sectionUsersManagement',
                'sectionTokens','sectionCoupons','sectionCouponUsage','sectionAffiliates',
@@ -386,10 +391,10 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
   const ALL_SECTIONS = ['sectionKPIs','sectionFilters','sectionCharts','sectionUsers','sectionOrders',
     'sectionTokenStats','sectionUsersManagement','sectionTokens','sectionCoupons','sectionCouponUsage',
-    'sectionAffiliates','sectionAffiliateSales','sectionAffiliatePayouts','sectionAffiliatePanel','sectionSellerCentral','sectionPasseBooyah',
+    'sectionAffiliates','sectionAffiliateSales','sectionAffiliatePayouts','sectionAffiliatePanel','sectionSellerCentral','sectionSellerTraining','sectionPasseBooyah',
     'sectionHighlights','sectionNews','sectionProducts','sectionEvents','sectionShirtOrders',
     'sectionMarketReports',
-    'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionFreefireScoring','sectionSpecLogos',
+    'sectionSchedules','sectionEventLinks','sectionAdminHistory','sectionResetData','sectionRoomCreation','sectionFreefireScoring','sectionSpecLogos',
     'sectionRanking',
   ];
 
@@ -495,6 +500,9 @@ window.showWarningToast = function(message, title = 'Atenção') {
 
     if (resolvedRole === 'afiliado') {
       selectedSection = 'sectionAffiliatePanel';
+    } else if (resolvedRole === 'vendedor' && window._sellerTrainingComplete !== true) {
+      selectedSection = 'sectionSellerTraining';
+      selectedPage = 'financeiro';
       selectedPage = 'financeiro';
     } else if (!allowed.includes(selectedSection) || !selectedMatchesRoute) {
       const scheduleLink = permittedLinks.find(item => item.sectionId === 'sectionSchedules');
@@ -558,10 +566,10 @@ window.showWarningToast = function(message, title = 'Atenção') {
     ceo:      null,   // edição total
     socio:    [],     // somente leitura
     gerente:  null,   // edição total nas seções visíveis
-    vendedor: ['#sectionSellerCentral','#adminSidebarToggle','#btnRefreshRole','#btnLogout'],
+    vendedor: ['#sectionSellerCentral','#sectionSellerTraining','#adminSidebarToggle','#btnRefreshRole','#btnLogout'],
     designer: ['#sectionHighlights','#sectionNews','#sectionProducts','#sectionEvents'],
-    staff:    ['#sectionEvents'],
-    moderador:['#sectionEvents'],
+    staff:    ['#sectionEvents','#sectionRoomCreation','#lobbitoRoomsModal'],
+    moderador:['#sectionEvents','#sectionRoomCreation','#lobbitoRoomsModal'],
     operador: ['#sectionUsers','#sectionUsersManagement',
                '#sectionTokens','#sectionCoupons','#sectionCouponUsage','#sectionAffiliates',
                '#sectionAffiliateSales','#sectionPasseBooyah','#sectionShirtOrders',
@@ -2094,6 +2102,9 @@ window.showWarningToast = function(message, title = 'Atenção') {
       authGate.classList.remove('hidden');
       dashboard.classList.add('hidden');
       return;
+    window._sellerTrainingComplete = null;
+    window._sellerTrainingInitialRoute = roleLower === 'vendedor';
+    sellerTrainingState = null;
     }
     window.adminRoleLower = roleLower;
     authGate.classList.add('hidden');
@@ -15434,6 +15445,298 @@ async function loadEventsPreview() {
         if (previewEl2) previewEl2.innerHTML = '<p class="text-sm text-gray-400 text-center py-3">Não foi possível carregar eventos.</p>';
     }
 }
+async function loadRoomCreationEvents(forceRefresh = false) {
+    const list = document.getElementById('roomCreationEventsList');
+    if (!list) return;
+    if (!canManageLobbitoRooms()) {
+        list.innerHTML = '<div class="col-span-full rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">Seu cargo não tem acesso à criação de salas.</div>';
+        return;
+    }
+    const refresh = document.getElementById('roomCreationRefresh');
+    if (refresh) {
+        refresh.disabled = true;
+        refresh.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Carregando...';
+    }
+    list.innerHTML = '<div class="col-span-full py-8 text-center text-sm text-gray-400"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando eventos...</div>';
+    try {
+        const { collection, getDocs, getDocsFromServer } =
+            await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+        const eventsCollection = collection(window.firebaseDb, 'adminEvents');
+        const snapshot = forceRefresh
+            ? await getDocsFromServer(eventsCollection)
+            : await getDocs(eventsCollection);
+        const events = snapshot.docs
+            .map(document => ({ id: document.id, ...document.data() }))
+            .sort((first, second) => String(first.name || '').localeCompare(String(second.name || ''), 'pt-BR'));
+        if (!events.length) {
+            list.innerHTML = '<div class="col-span-full rounded-lg border border-gray-200 bg-gray-50 p-6 text-center text-sm text-gray-500">Nenhum evento cadastrado. Crie ou publique um evento antes de solicitar uma sala.</div>';
+            return;
+        }
+
+        const statusColors = {
+            'Aberto': 'bg-green-100 text-green-700',
+            'Em andamento': 'bg-blue-100 text-blue-700',
+            'Em breve': 'bg-yellow-100 text-yellow-700',
+            'Fechado': 'bg-gray-100 text-gray-600',
+        };
+        list.innerHTML = events.map(event => {
+            const eventDate = typeof event.eventDate === 'string' ? event.eventDate.slice(0, 10) : '';
+            const dateLabel = event.eventDate
+                ? new Date(event.eventDate).toLocaleDateString('pt-BR')
+                : 'Data não definida';
+            return `<article class="flex flex-col justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:flex-row sm:items-center">
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="truncate text-sm font-bold text-gray-900">${escapeAdminHtml(event.name || 'Evento sem nome')}</h2>
+                        <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusColors[event.status] || 'bg-gray-100 text-gray-600'}">${escapeAdminHtml(event.status || 'Status não informado')}</span>
+                    </div>
+                    <p class="mt-1 text-xs text-gray-500">${escapeAdminHtml(event.tipo || 'SQUAD')} • ${escapeAdminHtml(event.modo || 'NORMAL')} • ${escapeAdminHtml(dateLabel)}</p>
+                </div>
+                <button type="button"
+                    onclick="openLobbitoRoomsModal('${escapeAdminHtml(event.id)}', this.dataset.name, this.dataset.tipo, this.dataset.date)"
+                    data-name="${escapeAdminHtml(event.name || '')}"
+                    data-tipo="${escapeAdminHtml(event.tipo || 'SQUAD')}"
+                    data-date="${escapeAdminHtml(eventDate)}"
+                    class="shrink-0 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700">
+                    <i class="fas fa-gamepad mr-1"></i>Criar / ver salas
+                </button>
+            </article>`;
+        }).join('');
+    } catch (error) {
+        console.error('[Lobbito] Não foi possível carregar os eventos.', error);
+        list.innerHTML = '<div class="col-span-full rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">Não foi possível carregar os eventos. Atualize a seção para tentar novamente.</div>';
+    } finally {
+        if (refresh) {
+            refresh.disabled = false;
+            refresh.innerHTML = '<i class="fas fa-sync-alt mr-1"></i>Atualizar eventos';
+        }
+    }
+}
+
+const LOBBITO_MODE_OPTIONS = [
+    { value: 'br-solo', label: 'Battle Royale — Solo' },
+    { value: 'br-duo', label: 'Battle Royale — Duo' },
+    { value: 'br-squad', label: 'Battle Royale — Squad' },
+];
+
+function canManageLobbitoRooms() {
+    const role = String(window.adminRoleLower || '').normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+    return ['ceo', 'gerente', 'staff', 'moderador'].includes(role);
+}
+
+function normalizeLobbitoModeFromEvent(eventType) {
+    const type = String(eventType || '').trim().toLowerCase();
+    if (type === 'solo') return 'br-solo';
+    if (type === 'duo') return 'br-duo';
+    return 'br-squad';
+}
+
+function setLobbitoRoomsMessage(message, isError = false) {
+    const status = document.getElementById('lobbitoRoomsStatus');
+    if (!status) return;
+    status.textContent = message;
+    status.className = `mt-3 rounded-lg px-3 py-2 text-sm ${isError
+        ? 'bg-red-50 text-red-700 border border-red-200'
+        : 'bg-blue-50 text-blue-700 border border-blue-100'}`;
+    status.classList.remove('hidden');
+}
+
+async function callLobbitoRooms({ method = 'GET', eventId, body } = {}) {
+    const user = window.firebaseAuth?.currentUser;
+    if (!user) throw new Error('Entre novamente no painel para continuar.');
+    const token = await user.getIdToken();
+    const url = method === 'GET'
+        ? `/.netlify/functions/lobbito-rooms?eventId=${encodeURIComponent(eventId || '')}`
+        : '/.netlify/functions/lobbito-rooms';
+    const response = await fetch(url, {
+        method,
+        headers: {
+            Authorization: `Bearer ${token}`,
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    let result = {};
+    try { result = await response.json(); } catch {}
+    if (!response.ok) {
+        const error = new Error(result.error || 'Não foi possível acessar as salas Lobbito.');
+        error.code = result.code || '';
+        throw error;
+    }
+    return result;
+}
+
+function openLobbitoRoomsModal(eventId, eventName, eventType = 'SQUAD', eventDate = '') {
+    if (!canManageLobbitoRooms()) {
+        window.showToast?.('error', 'Seu cargo não pode criar ou consultar salas Lobbito.', 'Acesso restrito');
+        return;
+    }
+    const modal = document.getElementById('lobbitoRoomsModal');
+    if (!modal) return;
+    document.getElementById('lobbitoRoomsEventId').value = eventId || '';
+    document.getElementById('lobbitoRoomsEventName').textContent = eventName || 'Evento';
+    document.getElementById('lobbitoRoomDate').value = eventDate || '';
+    document.getElementById('lobbitoRoomSchedule').value = '';
+    document.getElementById('lobbitoRoomLabel').value = 'Principal';
+    document.getElementById('lobbitoApiRoomName').value = 'FREITAS';
+    document.getElementById('lobbitoRoomMode').value = normalizeLobbitoModeFromEvent(eventType);
+    document.getElementById('lobbitoMaxPlayers').value = '48';
+    document.getElementById('lobbitoRoomsStatus').classList.add('hidden');
+    document.getElementById('lobbitoRoomsList').innerHTML =
+        '<div class="py-5 text-center text-sm text-gray-400"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando salas...</div>';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    loadLobbitoRooms();
+}
+
+async function loadLobbitoRooms() {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    const list = document.getElementById('lobbitoRoomsList');
+    if (!eventId || !list) return;
+    try {
+        const result = await callLobbitoRooms({ eventId });
+        renderLobbitoRooms(result.rooms || []);
+    } catch (error) {
+        list.innerHTML = `<div class="py-5 text-center text-sm text-red-600">${escapeAdminHtml(error.message)}</div>`;
+    }
+}
+
+function renderLobbitoRooms(rooms) {
+    const list = document.getElementById('lobbitoRoomsList');
+    if (!list) return;
+    if (!rooms.length) {
+        list.innerHTML = '<div class="py-5 text-center text-sm text-gray-400">Ainda não há salas Lobbito vinculadas a este evento.</div>';
+        return;
+    }
+    const statusLabels = {
+        CREATING: 'Criando',
+        CREATION_UNKNOWN: 'Aguardando confirmação',
+        WAITING_PLAYERS: 'Pronta para jogadores',
+        IN_PROGRESS: 'Em andamento',
+        FINISHED: 'Finalizada',
+        FAILED: 'Falhou',
+        CANCELLED: 'Cancelada',
+    };
+    list.innerHTML = rooms.map(room => {
+        const modeLabel = LOBBITO_MODE_OPTIONS.find(option => option.value === room.mode)?.label || room.mode;
+        const schedule = [room.eventDate, room.schedule].filter(Boolean).join(' • ');
+        const credentials = room.roomId || room.password
+            ? `<div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="rounded-lg bg-white border border-gray-200 px-3 py-2"><span class="block text-xs text-gray-500">ID da sala</span><strong class="select-all text-gray-900">${escapeAdminHtml(room.roomId || '—')}</strong></div>
+                <div class="rounded-lg bg-white border border-gray-200 px-3 py-2"><span class="block text-xs text-gray-500">Senha</span><strong class="select-all text-gray-900">${escapeAdminHtml(room.password || '—')}</strong></div>
+               </div>
+               <button type="button" onclick="copyLobbitoRoomCredentials('${escapeAdminHtml(room.id)}')"
+                   class="mt-2 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+                   <i class="fas fa-copy mr-1"></i>Copiar ID e senha
+               </button>`
+            : '';
+        const pending = ['CREATING', 'CREATION_UNKNOWN'].includes(room.status);
+        const refresh = pending
+            ? `<button type="button" onclick="refreshLobbitoRoom('${escapeAdminHtml(room.id)}')"
+                   class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                   <i class="fas fa-sync-alt mr-1"></i>Verificar status
+               </button>`
+            : '';
+        return `<article class="rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h5 class="font-bold text-sm text-gray-900">${escapeAdminHtml(room.roomLabel || 'Sala')}</h5>
+                    <p class="mt-1 text-xs text-gray-500">${escapeAdminHtml(schedule || 'Data/horário não informados')} • ${escapeAdminHtml(modeLabel)} • ${Number(room.maxPlayers) || 0} jogadores</p>
+                </div>
+                <span class="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800">${escapeAdminHtml(statusLabels[room.status] || room.status || 'Status desconhecido')}</span>
+            </div>
+            ${room.errorMessage ? `<p class="mt-2 text-xs text-red-700">${escapeAdminHtml(room.errorMessage)}</p>` : ''}
+            ${credentials}
+            ${refresh ? `<div class="mt-3">${refresh}</div>` : ''}
+        </article>`;
+    }).join('');
+}
+
+async function createLobbitoRoom() {
+    if (!canManageLobbitoRooms()) return;
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    const button = document.getElementById('lobbitoRoomCreateButton');
+    const form = {
+        action: 'create',
+        eventId,
+        eventDate: document.getElementById('lobbitoRoomDate')?.value || '',
+        schedule: document.getElementById('lobbitoRoomSchedule')?.value || '',
+        roomLabel: document.getElementById('lobbitoRoomLabel')?.value || '',
+        apiRoomName: document.getElementById('lobbitoApiRoomName')?.value || '',
+        mode: document.getElementById('lobbitoRoomMode')?.value || '',
+        maxPlayers: Number(document.getElementById('lobbitoMaxPlayers')?.value),
+    };
+    if (!form.roomLabel.trim()) {
+        setLobbitoRoomsMessage('Informe uma identificação para localizar esta sala depois.', true);
+        return;
+    }
+    if (!confirm('Criar esta sala real na Lobbito? Uma criação confirmada consome uma unidade da cota. A partida não será iniciada automaticamente.')) return;
+
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Enviando...';
+    }
+    setLobbitoRoomsMessage('Solicitando a sala à Lobbito...');
+    try {
+        const result = await callLobbitoRooms({ method: 'POST', body: form });
+        const status = result.room?.status;
+        setLobbitoRoomsMessage(
+            status === 'WAITING_PLAYERS'
+                ? 'Sala criada. O ID e a senha estão visíveis somente para a equipe.'
+                : status === 'FAILED'
+                    ? (result.room?.errorMessage || 'A Lobbito recusou a criação da sala.')
+                    : result.alreadyCreated
+                        ? 'Este evento, data, horário e identificação já têm uma sala registrada.'
+                        : 'Pedido enviado. Use “Verificar status” para acompanhar até a sala ficar pronta.',
+            status === 'FAILED'
+        );
+        await loadLobbitoRooms();
+    } catch (error) {
+        setLobbitoRoomsMessage(error.message, true);
+        await loadLobbitoRooms();
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.innerHTML = '<i class="fas fa-plus-circle mr-1"></i>Criar sala na Lobbito';
+        }
+    }
+}
+
+async function refreshLobbitoRoom(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    try {
+        await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'refresh', eventId, recordId },
+        });
+        await loadLobbitoRooms();
+    } catch (error) {
+        setLobbitoRoomsMessage(error.message, true);
+    }
+}
+
+async function copyLobbitoRoomCredentials(recordId) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    try {
+        const result = await callLobbitoRooms({ eventId });
+        const room = (result.rooms || []).find(item => item.id === recordId);
+        if (!room?.roomId || !room?.password) throw new Error('O ID e a senha ainda não estão disponíveis.');
+        await navigator.clipboard.writeText(`ID da sala: ${room.roomId}\nSenha: ${room.password}`);
+        setLobbitoRoomsMessage('ID e senha copiados. Eles não são enviados aos clientes pelo site.');
+    } catch (error) {
+        setLobbitoRoomsMessage(error.message || 'Não foi possível copiar as credenciais.', true);
+    }
+}
+
+function closeLobbitoRoomsModal() {
+    const modal = document.getElementById('lobbitoRoomsModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+}
+
 
 // ===== SLOTS POR HORÁRIO =====
 async function openEventSlotsModal(eventId, eventName) {
@@ -15801,6 +16104,13 @@ async function repairEventSlots() {
     }
 }
 
+window.loadRoomCreationEvents = loadRoomCreationEvents;
+window.openLobbitoRoomsModal = openLobbitoRoomsModal;
+window.closeLobbitoRoomsModal = closeLobbitoRoomsModal;
+window.createLobbitoRoom = createLobbitoRoom;
+window.loadLobbitoRooms = loadLobbitoRooms;
+window.refreshLobbitoRoom = refreshLobbitoRoom;
+window.copyLobbitoRoomCredentials = copyLobbitoRoomCredentials;
 window.openEventSlotsModal = openEventSlotsModal;
 window.closeEventSlotsModal = closeEventSlotsModal;
 window.repairEventSlots = repairEventSlots;
@@ -15924,6 +16234,161 @@ function sellerCentralNotice(message, type = 'info') {
     element.textContent = message;
     element.classList.remove('hidden');
 }
+const SELLER_TRAINING_RULES_VERSION = 'v3';
+
+async function renderSellerTraining(data) {
+    sellerTrainingState = data;
+    window._sellerTrainingComplete = data.isComplete === true;
+    const status = document.getElementById('sellerTrainingStatus');
+    const lessonsElement = document.getElementById('sellerTrainingLessons');
+    const rulesElement = document.getElementById('sellerTrainingRules');
+    const acceptedCheckbox = document.getElementById('sellerTrainingRulesAccepted');
+    const completeNotice = document.getElementById('sellerTrainingComplete');
+    const completedIds = new Set(Array.isArray(data.completedLessonIds) ? data.completedLessonIds : []);
+    const lessons = Array.isArray(data.lessons) ? data.lessons : [];
+    const allLessonsComplete = lessons.length > 0 && lessons.every(lesson => completedIds.has(lesson.id));
+
+    if (status) {
+        status.textContent = data.isComplete
+            ? 'Aulas concluídas e regras aceitas.'
+            : allLessonsComplete
+                ? 'Todas as aulas foram concluídas. Leia o regulamento e marque o aceite para liberar a Central.'
+                : 'Conclua todas as aulas para liberar as operações da Central de Vendedores.';
+        status.className = `mb-4 rounded-lg border px-3 py-2 text-sm ${data.isComplete
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            : 'border-blue-200 bg-blue-50 text-blue-900'}`;
+    }
+
+    if (lessonsElement) {
+        lessonsElement.innerHTML = lessons.map((lesson, index) => `
+            <article class="rounded-xl border border-gray-200 bg-white p-4 md:p-5">
+                <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wide text-blue-700">Aula ${index + 1}</p>
+                        <h3 class="mt-1 font-bold text-gray-900">${sellerCentralEscape(lesson.title)}</h3>
+                    </div>
+                    <span class="rounded-full px-2.5 py-1 text-xs font-semibold ${completedIds.has(lesson.id)
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'}">${completedIds.has(lesson.id) ? 'Concluída' : 'Pendente'}</span>
+                </div>
+                <video class="block w-full max-h-[70vh] rounded-lg bg-black" controls playsinline preload="metadata"
+                    data-seller-training-video="${sellerCentralEscape(lesson.id)}"
+                    src="${sellerCentralEscape(lesson.videoUrl)}"></video>
+                <p class="mt-2 text-xs text-gray-500">${completedIds.has(lesson.id)
+                    ? 'Você já concluiu esta aula. Ela pode ser assistida novamente.'
+                    : 'A aula será marcada como concluída quando o vídeo chegar ao final.'}</p>
+            </article>
+        `).join('');
+        lessonsElement.querySelectorAll('video[data-seller-training-video]').forEach(video => {
+            video.addEventListener('ended', () => completeSellerTrainingLessonFromPlayer(video));
+        });
+    }
+
+    rulesElement?.classList.toggle('hidden', !allLessonsComplete);
+    sellerTrainingRulesObserver?.disconnect();
+    sellerTrainingRulesObserver = null;
+    if (acceptedCheckbox) {
+        acceptedCheckbox.checked = data.isComplete === true;
+        acceptedCheckbox.disabled = !allLessonsComplete || data.isComplete === true;
+        if (!acceptedCheckbox.dataset.bound) {
+            acceptedCheckbox.dataset.bound = 'true';
+            acceptedCheckbox.addEventListener('change', acceptSellerTrainingRules);
+        }
+        if (allLessonsComplete && data.isComplete !== true) {
+            const rulesEnd = document.getElementById('sellerTrainingRulesEnd');
+            if (rulesEnd && typeof IntersectionObserver === 'function') {
+                sellerTrainingRulesObserver = new IntersectionObserver(entries => {
+                    if (entries.some(entry => entry.isIntersecting)) {
+                        acceptedCheckbox.disabled = false;
+                        sellerTrainingRulesObserver?.disconnect();
+                        sellerTrainingRulesObserver = null;
+                    }
+                }, { threshold: 0.75 });
+                sellerTrainingRulesObserver.observe(rulesEnd);
+            } else {
+                acceptedCheckbox.disabled = false;
+            }
+        }
+    }
+    completeNotice?.classList.toggle('hidden', data.isComplete !== true);
+}
+
+async function loadSellerTraining({ allowInitialRedirect = true } = {}) {
+    const status = document.getElementById('sellerTrainingStatus');
+    if (status) status.textContent = 'Carregando o treinamento...';
+    try {
+        const data = await sellerCentralRequest('seller-training-status');
+        await renderSellerTraining(data);
+        const shouldOpenCentral = allowInitialRedirect
+            && window._sellerTrainingInitialRoute === true
+            && data.isComplete === true;
+        window._sellerTrainingInitialRoute = false;
+        if (shouldOpenCentral) {
+            const centralLink = document.querySelector('.sidebar-link[onclick*="sectionSellerCentral"]');
+            window.adminNav('financeiro', 'sectionSellerCentral', centralLink);
+        }
+        return data;
+    } catch (error) {
+        window._sellerTrainingComplete = false;
+        window._sellerTrainingInitialRoute = false;
+        if (status) {
+            status.textContent = error.message || 'Não foi possível carregar o treinamento. Tente novamente.';
+            status.className = 'mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800';
+        }
+        throw error;
+    }
+}
+
+async function completeSellerTrainingLessonFromPlayer(video) {
+    const lessonId = video?.dataset?.sellerTrainingVideo;
+    if (!lessonId || video.dataset.completionRequested === 'true'
+        || sellerTrainingState?.completedLessonIds?.includes(lessonId)) return;
+    video.dataset.completionRequested = 'true';
+    const status = document.getElementById('sellerTrainingStatus');
+    if (status) status.textContent = 'Salvando a conclusão da aula...';
+    try {
+        await sellerCentralRequest('seller-training-complete-lesson', { lessonId });
+        await loadSellerTraining({ allowInitialRedirect: false });
+    } catch (error) {
+        video.dataset.completionRequested = 'false';
+        if (status) {
+            status.textContent = error.message || 'Não foi possível salvar a conclusão da aula.';
+            status.className = 'mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800';
+        }
+    }
+}
+
+async function acceptSellerTrainingRules(event) {
+    const checkbox = event.currentTarget;
+    const errorElement = document.getElementById('sellerTrainingRulesError');
+    if (!checkbox.checked) return;
+    checkbox.disabled = true;
+    if (errorElement) errorElement.classList.add('hidden');
+    try {
+        await sellerCentralRequest('seller-training-accept-rules', {
+            rulesVersion: SELLER_TRAINING_RULES_VERSION,
+        });
+        window._sellerTrainingComplete = true;
+        window._sellerTrainingInitialRoute = false;
+        await renderSellerTraining({
+            ...sellerTrainingState,
+            rulesAcceptedVersion: SELLER_TRAINING_RULES_VERSION,
+            isComplete: true,
+        });
+        window._adminSections?.initialized.delete('sectionSellerCentral');
+        window._adminSections?.loadedAt.delete('sectionSellerCentral');
+        const centralLink = document.querySelector('.sidebar-link[onclick*="sectionSellerCentral"]');
+        window.adminNav('financeiro', 'sectionSellerCentral', centralLink);
+    } catch (error) {
+        checkbox.checked = false;
+        checkbox.disabled = false;
+        if (errorElement) {
+            errorElement.textContent = error.message || 'Não foi possível salvar o aceite. Tente novamente.';
+            errorElement.classList.remove('hidden');
+        }
+    }
+}
+
 
 async function sellerCentralRequest(action, payload = {}) {
     const user = window.firebaseAuth?.currentUser;
@@ -15935,7 +16400,12 @@ async function sellerCentralRequest(action, payload = {}) {
         body: JSON.stringify({ action, ...payload }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Não foi possível concluir esta ação.');
+    if (!response.ok) {
+        const error = new Error(data.error || 'Não foi possível concluir esta ação.');
+        error.code = data.code || '';
+        error.statusCode = response.status;
+        throw error;
+    }
     return data;
 }
 
@@ -16310,6 +16780,20 @@ function sellerOrderItems(order) {
         amountCents,
     }];
 }
+function sellerOrderTeamNamesHtml(order) {
+    const savedNames = Array.isArray(order?.teamNames) ? order.teamNames : [];
+    const itemNames = Array.isArray(order?.items)
+        ? order.items.flatMap(item => Array.isArray(item?.teamNames) ? item.teamNames : [])
+        : [];
+    const names = (savedNames.some(name => String(name || '').trim()) ? savedNames : itemNames)
+        .map(name => String(name || '').trim())
+        .filter(Boolean);
+    const visibleNames = names.length ? names : [String(order?.teamName || order?.customerName || '').trim()].filter(Boolean);
+    return visibleNames.length
+        ? visibleNames.map(name => `<span class="block">${sellerCentralEscape(name)}</span>`).join('')
+        : '—';
+}
+
 
 function sellerOrderItemsHtml(order) {
     return sellerOrderItems(order).map(item => {
@@ -16535,7 +17019,7 @@ function addSellerOrderItem({ focusNewItem = false } = {}) {
                 </label>
                 <fieldset class="block text-xs font-semibold text-gray-600 sm:col-span-2">
                     <legend>Horários disponíveis</legend>
-                    <div data-hours-list role="group" aria-label="Selecione um ou mais horários" class="mt-1 grid max-h-28 gap-1 overflow-y-auto rounded-lg border border-gray-300 bg-white p-1.5" style="grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));">
+                    <div data-hours-list role="group" aria-label="Selecione um ou mais horários" class="mt-1 grid max-h-28 gap-1 overflow-y-auto rounded-lg border border-gray-300 bg-white p-1.5" style="grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));">
                         <p class="col-span-full text-xs font-normal text-gray-500">Selecione um evento e uma data para ver os horários.</p>
                     </div>
                 </fieldset>
@@ -16578,6 +17062,10 @@ function addSellerOrderItem({ focusNewItem = false } = {}) {
                 </div>
             </div>
         </section>`);
+    if (newItem) {
+        newItem.dataset.sellerItemKey = window.crypto?.randomUUID?.()
+            || `seller-item-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
     const newItem = container.lastElementChild;
     updateSellerOrderItemControls();
     updateSellerOrderSummary();
@@ -16600,7 +17088,48 @@ function updateSellerOrderItemControls() {
     const addButton = document.getElementById('sellerAddOrderItem');
     if (addButton) addButton.disabled = items.length >= 20;
 }
+function renderSellerTeamNameFields() {
+    const container = document.getElementById('sellerTeamNamesContainer');
+    if (!container) return;
+    const previousNames = new Map([...container.querySelectorAll('[data-seller-team-name]')]
+        .map(input => [input.dataset.sellerTeamKey, input.value]));
+    const fields = [];
 
+    for (const [rowIndex, row] of sellerOrderItemElements().entries()) {
+        const rowKey = row.dataset.sellerItemKey || `seller-item-${rowIndex + 1}`;
+        const quantity = Math.max(1, Math.min(20,
+            Math.floor(Number(row.querySelector('[data-field="quantity"]')?.value) || 1)));
+        const selectedHours = [...row.querySelectorAll('[data-field="hour"][aria-pressed="true"]')]
+            .map(button => button.dataset.hour);
+        const hours = selectedHours.length ? selectedHours : ['__pending__'];
+
+        for (const [hourIndex, hour] of hours.entries()) {
+            for (let seatIndex = 0; seatIndex < quantity && fields.length < 20; seatIndex += 1) {
+                const key = JSON.stringify([rowKey, hour, seatIndex]);
+                const pendingKey = JSON.stringify([rowKey, '__pending__', seatIndex]);
+                const value = previousNames.get(key)
+                    ?? (hour !== '__pending__' && hourIndex === 0 ? previousNames.get(pendingKey) : '')
+                    ?? '';
+                fields.push({
+                    key,
+                    value,
+                    label: `TIME ${seatIndex + 1}`,
+                });
+            }
+            if (fields.length >= 20) break;
+        }
+        if (fields.length >= 20) break;
+    }
+
+    container.innerHTML = fields.map(field => `
+        <label class="block text-xs font-semibold text-gray-600">${sellerCentralEscape(field.label)}
+            <input data-seller-team-name data-seller-team-key="${sellerCentralEscape(field.key)}" required maxlength="120" autocomplete="organization" placeholder="Digite o nome deste time" value="${sellerCentralEscape(field.value)}" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+        </label>
+    `).join('');
+}
+
+
+    renderSellerTeamNameFields();
 function updateSellerOrderSummary() {
     const summary = document.getElementById('sellerOrderSummary');
     if (!summary) return;
@@ -16689,18 +17218,23 @@ async function loadSellerAvailableHours(item) {
         hoursList.innerHTML = selectableHours.map(hour => {
             const value = String(hour);
             const hourNumber = Number(value.split(':')[0]);
+            const hourKey = String(hourNumber).padStart(2, '0');
+            const remainingCount = Number(result.remainingByHour?.[hourKey]);
+            if (!Number.isInteger(remainingCount) || remainingCount < 0) {
+                throw new Error('Não foi possível carregar quantas vagas restam neste horário.');
+            }
+            const remainingLabel = `Restam ${remainingCount} ${remainingCount === 1 ? 'vaga' : 'vagas'}`;
             const label = hourNumber === 0 ? '00h' : `${hourNumber}h`;
             const selected = previouslySelectedHours.includes(value);
-            const stateClasses = selected
-                ? 'border-blue-600 bg-blue-600 text-white'
-                : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50';
-            return `<button type="button" data-field="hour" data-hour="${sellerCentralEscape(value)}" aria-pressed="${selected}" class="w-full whitespace-nowrap rounded-md border px-1 py-1 text-xs font-medium leading-4 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${stateClasses}">${sellerCentralEscape(label)}</button>`;
+            return `<button type="button" data-field="hour" data-hour="${sellerCentralEscape(value)}" aria-label="${sellerCentralEscape(`${label}, ${remainingLabel}`)}" aria-pressed="${selected}" class="${sellerHourButtonClasses(selected)}"><span>${sellerCentralEscape(label)}</span><span class="mt-0.5 text-[9px] font-normal opacity-80">${sellerCentralEscape(remainingLabel)}</span></button>`;
         }).join('');
         if (!selectableHours.length) hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-gray-500">Nenhum horário disponível nesta data.</p>';
+        void atualizarLetrasSpecVendedor();
         updateSellerOrderSummary();
     } catch (error) {
         if (!item.isConnected || requestId !== Number(item.dataset.availabilityRequestId)) return;
         hoursList.innerHTML = '<p class="col-span-full text-xs font-normal text-rose-600">Não foi possível verificar os horários.</p>';
+        void atualizarLetrasSpecVendedor();
         sellerCentralNotice(error.message || 'Não foi possível verificar os horários disponíveis.', 'error');
     }
 }
@@ -16739,8 +17273,12 @@ function sellerHourButtonClasses(selected) {
 
 function collectSellerOrderItems() {
     const rows = sellerOrderItemElements();
+    const teamNamesByKey = new Map([
+        ...(document.getElementById('sellerTeamNamesContainer')?.querySelectorAll('[data-seller-team-name]') || []),
+    ].map(input => [input.dataset.sellerTeamKey, input.value.trim()]));
     if (!rows.length) throw new Error('Adicione pelo menos um evento ou horário.');
     const items = rows.flatMap((row, index) => {
+        const rowKey = row.dataset.sellerItemKey || `seller-item-${index + 1}`;
         const eventId = row.querySelector('[data-field="eventId"]')?.value || '';
         const categorySelect = row.querySelector('[data-field="category"]');
         const date = row.querySelector('[data-field="date"]')?.value || '';
@@ -16768,16 +17306,24 @@ function collectSellerOrderItems() {
         const selecaoSpec = /^[A-Z]$/.test(sellerOpcaoSpecSelecionada)
             ? { modoLigaSpecLetter: sellerOpcaoSpecSelecionada }
             : { modoLigaSpecAvatar: sellerOpcaoSpecSelecionada };
-        return selectedHours.map(hour => ({
-            eventId,
-            category: categorySelect?.value || '',
-            date,
-            hour,
-            quantity,
-            sellerLogoFile: logoFile,
-            sellerLogoRowIndex: index,
-            ...(logoFile && isModoLiga ? selecaoSpec : {}),
-        }));
+        return selectedHours.map(hour => {
+            const teamNames = Array.from({ length: quantity }, (_, seatIndex) =>
+                teamNamesByKey.get(JSON.stringify([rowKey, hour, seatIndex])) || '');
+            if (teamNames.some(teamName => !teamName)) {
+                throw new Error(`Preencha o nome do time para cada vaga do item ${index + 1}.`);
+            }
+            return {
+                eventId,
+                category: categorySelect?.value || '',
+                date,
+                hour,
+                quantity,
+                teamNames,
+                sellerLogoFile: logoFile,
+                sellerLogoRowIndex: index,
+                ...(logoFile && isModoLiga ? selecaoSpec : {}),
+            };
+        });
     });
     const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
     if (totalQuantity > 20) throw new Error('O máximo é 20 vagas por cobrança.');
@@ -17029,7 +17575,7 @@ function renderSellerSelfPanel() {
                         : '<span class="text-gray-400">Indisponível</span>';
             return `<tr class="border-b border-gray-100">
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralDate(order.createdAt))}</td>
-                <td class="py-2 px-2">${sellerCentralEscape(order.customerName)}<div class="text-gray-400">${sellerCentralEscape(order.customerEmail)}</div></td>
+                <td class="py-2 px-2">${sellerOrderTeamNamesHtml(order)}</td>
                 <td class="py-2 px-2">${sellerOrderItemsHtml(order)}<div class="mt-1 text-gray-400">${order.fulfillment === 'manual' ? `Inscrição manual · ${sellerCentralEscape(sellerCentralLabel(order.enrollmentStatus || 'pending'))}` : 'Reserva automática'}</div></td>
                 <td class="py-2 px-2">${sellerCentralMoney(order.amountCents)}</td>
                 <td class="py-2 px-2">${sellerCentralEscape(sellerCentralLabel(order.paymentStatus))}${pixAction}</td>
@@ -17523,14 +18069,12 @@ async function bindSellerCentralForms() {
         orderForm.addEventListener('submit', async event => {
             event.preventDefault();
             const button = document.getElementById('sellerCreateOrderButton');
-            const teamName = document.getElementById('sellerTeamName').value.trim();
             button.disabled = true;
             button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Gerando Pix...';
             try {
                 const selectedItems = collectSellerOrderItems();
                 const orderPayload = {
                     fulfillment: 'booking',
-                    teamName,
                     customerPhone: document.getElementById('sellerCustomerPhone').value.trim(),
                     items: selectedItems.map(({ sellerLogoFile, sellerLogoRowIndex, ...item }) => item),
                 };
@@ -17603,12 +18147,31 @@ async function loadSellerCentral() {
     const adminPanel = document.getElementById('sellerAdminPanel');
     if (role === 'vendedor') {
         sellerCentralState.mode = 'seller';
+        selfPanel?.classList.add('hidden');
+        if (window._sellerTrainingComplete !== true) {
+            const training = await sellerCentralRequest('seller-training-status');
+            await renderSellerTraining(training);
+            if (!training.isComplete) {
+                sellerCentralNotice('Conclua todas as aulas e aceite o regulamento na seção Treinamento para liberar as operações.', 'info');
+                return;
+            }
+        }
+        window._sellerTrainingComplete = true;
+        window._sellerTrainingInitialRoute = false;
         selfPanel?.classList.remove('hidden');
         adminPanel?.classList.add('hidden');
         await bindSellerCentralForms();
         await loadSellerEvents();
         try {
             sellerCentralState.self = await sellerCentralDashboardRequest();
+            if (error.code === 'seller_training_required') {
+                window._sellerTrainingComplete = false;
+                await loadSellerTraining({ allowInitialRedirect: false });
+                sellerCentralNotice('Conclua todas as aulas e aceite o regulamento na seção Treinamento para liberar as operações.', 'info');
+                const trainingLink = document.querySelector('.sidebar-link[onclick*="sectionSellerTraining"]');
+                window.adminNav('financeiro', 'sectionSellerTraining', trainingLink);
+                return;
+            }
         } catch (error) {
             const accessNotice = document.getElementById('sellerAccessNotice');
             if (accessNotice) {
@@ -17721,6 +18284,9 @@ window.loadPageData = async function(page, requestedSectionId) {
                     break;
                 case 'sectionSellerCentral':
                     await loadSellerCentral();
+                case 'sectionSellerTraining':
+                    await loadSellerTraining();
+                    break;
                     break;
                 case 'sectionPasseBooyah':
                     await loadPasseBooyahControls();
@@ -17739,6 +18305,9 @@ window.loadPageData = async function(page, requestedSectionId) {
                     break;
                 case 'sectionEvents':
                     await loadEventsPreview();
+                case 'sectionRoomCreation':
+                    await loadRoomCreationEvents();
+                    break;
                     break;
                 case 'sectionMarketReports':
                     if (typeof window.loadMarketReports === 'function') {
