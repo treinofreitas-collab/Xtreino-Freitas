@@ -6,6 +6,7 @@ const ALLOWED_ROLES = new Set(["ceo", "gerente", "staff", "moderador"]);
 const ALLOWED_MODES = new Set(["br-solo", "br-duo", "br-squad"]);
 const ALLOWED_PLAYER_COUNTS = new Set([20, 32, 48]);
 const ALLOWED_SPECTATOR_COUNTS = new Set([1, 2, 4, 6, 8, 16, 30]);
+const ALLOWED_MIN_ACCOUNT_LEVELS = new Set([0, 10, 20, 40]);
 
 function normalizeRole(value) {
   return typeof value === "string"
@@ -151,6 +152,7 @@ function publicRoom(record, id) {
     mode: record.mode,
     maxPlayers: record.maxPlayers,
     maxSpectators: record.maxSpectators,
+    minAccountLevel: record.minAccountLevel ?? null,
     status: record.status,
     roomId: record.roomId || null,
     password: record.password || null,
@@ -181,6 +183,12 @@ function validateCreatePayload(body) {
   const templateId = String(body.templateId || "").trim();
   const maxPlayers = Number(body.maxPlayers);
   const maxSpectators = Number(body.maxSpectators);
+  const rawMinAccountLevel = body.minAccountLevel;
+  const minAccountLevel = rawMinAccountLevel === undefined
+    || rawMinAccountLevel === null
+    || rawMinAccountLevel === ""
+    ? null
+    : Number(rawMinAccountLevel);
 
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(eventId)) {
     return { error: "Selecione um evento válido." };
@@ -211,8 +219,11 @@ function validateCreatePayload(body) {
   if (!Number.isSafeInteger(maxSpectators) || !ALLOWED_SPECTATOR_COUNTS.has(maxSpectators)) {
     return { error: "A quantidade de espectadores deve ser 1, 2, 4, 6, 8, 16 ou 30." };
   }
+  if (minAccountLevel !== null && !ALLOWED_MIN_ACCOUNT_LEVELS.has(minAccountLevel)) {
+    return { error: "O nível mínimo deve ser 0, 10, 20 ou 40." };
+  }
 
-  return { eventId, eventDate, schedule, roomLabel, mode, maxPlayers, maxSpectators, templateId };
+  return { eventId, eventDate, schedule, roomLabel, mode, maxPlayers, maxSpectators, minAccountLevel, templateId };
 }
 
 function isDefinitelyNotCreated(errorCode) {
@@ -423,9 +434,11 @@ function createHandler({
           maxPlayers: input.maxPlayers,
           autoResult: true,
           ...(input.templateId ? { template: input.templateId } : {}),
-          settings: input.templateId
-            ? { maxSpectators: input.maxSpectators }
-            : { scoreboardEnabled: true, maxSpectators: input.maxSpectators },
+          settings: {
+            ...(input.templateId ? {} : { scoreboardEnabled: true }),
+            maxSpectators: input.maxSpectators,
+            ...(input.minAccountLevel === null ? {} : { minAccountLevel: input.minAccountLevel }),
+          },
           reference: `xtreino-${slotKey.slice(0, 48)}`,
           ...(roomName ? { roomName } : {}),
         };
@@ -439,6 +452,7 @@ function createHandler({
           mode: input.mode,
           maxPlayers: input.maxPlayers,
           maxSpectators: input.maxSpectators,
+          minAccountLevel: input.minAccountLevel,
           idempotencyKey: `xtreino-${slotKey}`,
           requestBody,
           status: "CREATING",
@@ -532,7 +546,7 @@ function createHandler({
         }
       }
 
-      if (["changeMap", "close", "results"].includes(action)) {
+      if (["changeMap", "close", "results", "start"].includes(action)) {
         const eventId = String(body.eventId || "").trim();
         const recordId = String(body.recordId || "").trim();
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(eventId) || !/^[a-f0-9]{64}$/.test(recordId)) {
@@ -563,6 +577,49 @@ function createHandler({
             });
           }
           return jsonResponse(200, { matches: extractMatches(providerBody) });
+        }
+
+        if (action === "start") {
+          if (record.roomOpen === false
+            || String(record.status || "").toUpperCase() !== "WAITING_PLAYERS") {
+            return jsonResponse(409, { error: "A partida só pode ser iniciada quando a sala estiver pronta para jogadores." });
+          }
+          try {
+            const { response, body: providerBody } = await callLobbito({
+              method: "POST",
+              path: `/rooms/${apiRoomId}/start`,
+              key: apiKey,
+              payload: {},
+            });
+            if (!response.ok) {
+              const errorCode = String(providerBody?.error?.code || "provider_error").slice(0, 80);
+              return jsonResponse(response.status >= 400 && response.status < 500 ? response.status : 502, {
+                error: `A Lobbito não iniciou a partida (${errorCode}).`,
+                code: errorCode,
+              });
+            }
+            const normalized = normalizeRoomResponse(providerBody, response.status);
+            const updated = {
+              ...record,
+              status: normalized.providerStatus || "IN_PROGRESS",
+              roomOpen: normalized.roomOpen ?? true,
+              errorCode: null,
+              errorMessage: null,
+              updatedAt: nowFn(),
+            };
+            await recordRef.set(updated, { merge: true });
+            return jsonResponse(200, { room: publicRoom(updated, recordId) });
+          } catch {
+            const updated = {
+              ...record,
+              status: "START_UNKNOWN",
+              errorCode: "start_network_unknown",
+              errorMessage: "A Lobbito pode ter iniciado a partida. Verifique o status antes de tentar novamente.",
+              updatedAt: nowFn(),
+            };
+            await recordRef.set(updated, { merge: true });
+            return jsonResponse(202, { room: publicRoom(updated, recordId) });
+          }
         }
 
         if (action === "changeMap") {

@@ -162,12 +162,16 @@ export function createMercadoDaBalaService({ auth, db, sdk } = {}) {
   };
 
   let profilesCache = { expiresAt: 0, rows: [] };
+  let publishedProfileCountCache = { expiresAt: 0, count: null };
   let vacanciesCache = { expiresAt: 0, rows: [] };
   const favoritesCache = new Map();
   const favoriteIdsCache = new Map();
 
   function invalidatePublic(kind) {
-    if (kind === "profiles") profilesCache = { expiresAt: 0, rows: [] };
+    if (kind === "profiles") {
+      profilesCache = { expiresAt: 0, rows: [] };
+      publishedProfileCountCache = { expiresAt: 0, count: null };
+    }
     else vacanciesCache = { expiresAt: 0, rows: [] };
   }
 
@@ -258,6 +262,29 @@ export function createMercadoDaBalaService({ auth, db, sdk } = {}) {
       const rows = snapshotData(results).sort(newestFirst);
       profilesCache = { expiresAt: Date.now() + MAX_LISTING_AGE_MS, rows };
       return rows;
+    },
+
+    async countPublishedProfiles() {
+      if (
+        publishedProfileCountCache.expiresAt > Date.now() &&
+        Number.isSafeInteger(publishedProfileCountCache.count)
+      ) {
+        return publishedProfileCountCache.count;
+      }
+      const sdk = await getFirestoreSdk();
+      const countSnapshot = await sdk.getCountFromServer(sdk.query(
+        sdk.collection(db, "market_profiles"),
+        sdk.where("status", "==", "published")
+      ));
+      const count = Number(countSnapshot.data().count);
+      if (!Number.isSafeInteger(count) || count < 0) {
+        throw new Error("Não foi possível obter a quantidade de currículos publicados.");
+      }
+      publishedProfileCountCache = {
+        expiresAt: Date.now() + MAX_LISTING_AGE_MS,
+        count
+      };
+      return count;
     },
 
     async listVacancies() {

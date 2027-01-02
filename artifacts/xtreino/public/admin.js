@@ -15620,7 +15620,7 @@ function handleLobbitoTemplateSelection() {
         modeSelect.disabled = true;
         if (info) {
             const templateName = selected.dataset.name || selected.textContent.trim();
-            info.textContent = `O modelo “${templateName}” fornece o modo, mapa e regras. Nome, senha, jogadores e espectadores continuam definidos nesta tela.`;
+            info.textContent = `O modelo “${templateName}” fornece o modo, mapa e regras. Nome, senha, jogadores e espectadores continuam definidos nesta tela; deixe o nível mínimo vazio para preservar o do modelo.`;
         }
     } else {
         if (modeSelect.disabled && modeSelect.dataset.defaultMode) {
@@ -15648,6 +15648,7 @@ function openLobbitoRoomsModal(eventId, eventName, eventType = 'SQUAD', eventDat
     document.getElementById('lobbitoRoomMode').dataset.defaultMode = document.getElementById('lobbitoRoomMode').value;
     document.getElementById('lobbitoMaxPlayers').value = '48';
     document.getElementById('lobbitoMaxSpectators').value = '30';
+    document.getElementById('lobbitoMinAccountLevel').value = '';
     const templateSelect = document.getElementById('lobbitoRoomTemplate');
     if (templateSelect) {
         templateSelect.innerHTML = '<option value="">Carregando meus modelos...</option>';
@@ -15685,6 +15686,7 @@ function renderLobbitoRooms(rooms) {
     const statusLabels = {
         CREATING: 'Criando',
         CREATION_UNKNOWN: 'Aguardando confirmação',
+        START_UNKNOWN: 'Confirmar início',
         WAITING_PLAYERS: 'Pronta para jogadores',
         IN_PROGRESS: 'Em andamento',
         FINISHED: 'Finalizada',
@@ -15695,6 +15697,9 @@ function renderLobbitoRooms(rooms) {
         const modeLabel = LOBBITO_MODE_OPTIONS.find(option => option.value === room.mode)?.label || room.mode;
         const schedule = [room.eventDate, room.schedule].filter(Boolean).join(' • ');
         const roomStatus = String(room.status || '').toUpperCase();
+        const canStart = room.canManage
+            && room.roomOpen !== false
+            && roomStatus === 'WAITING_PLAYERS';
         const canChangeMap = room.canManage
             && room.roomOpen !== false
             && ['WAITING_PLAYERS', 'FINISHED'].includes(roomStatus);
@@ -15711,7 +15716,7 @@ function renderLobbitoRooms(rooms) {
                    <i class="fas fa-copy mr-1"></i>Copiar ID e senha
                </button>`
             : '';
-        const pending = ['CREATING', 'CREATION_UNKNOWN'].includes(room.status);
+        const pending = ['CREATING', 'CREATION_UNKNOWN', 'START_UNKNOWN'].includes(roomStatus);
         const refresh = pending
             ? `<button type="button" onclick="refreshLobbitoRoom('${escapeAdminHtml(room.id)}')"
                    class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
@@ -15731,6 +15736,10 @@ function renderLobbitoRooms(rooms) {
             ${credentials}
             ${refresh ? `<div class="mt-3">${refresh}</div>` : ''}
             ${room.canManage ? `<div class="mt-3 flex flex-wrap gap-2">
+                ${canStart ? `<button type="button" onclick="startLobbitoRoom('${escapeAdminHtml(room.id)}', this)"
+                    class="rounded-lg border border-green-200 bg-white px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50">
+                    <i class="fas fa-play mr-1"></i>Iniciar partida
+                </button>` : ''}
                 ${canChangeMap ? `<button type="button" onclick="openLobbitoMapPicker('${escapeAdminHtml(room.id)}')"
                     class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
                     <i class="fas fa-map-marked-alt mr-1"></i>Mudar de mapa
@@ -15765,6 +15774,9 @@ async function createLobbitoRoom() {
         mode: document.getElementById('lobbitoRoomMode')?.value || '',
         maxPlayers: Number(document.getElementById('lobbitoMaxPlayers')?.value),
         maxSpectators: Number(document.getElementById('lobbitoMaxSpectators')?.value),
+        minAccountLevel: document.getElementById('lobbitoMinAccountLevel')?.value.trim() === ''
+            ? null
+            : Number(document.getElementById('lobbitoMinAccountLevel')?.value),
     };
     if (!form.roomLabel.trim()) {
         setLobbitoRoomsMessage('Informe uma identificação para localizar esta sala depois.', true);
@@ -15815,6 +15827,31 @@ async function refreshLobbitoRoom(recordId) {
         await loadLobbitoRooms();
     } catch (error) {
         setLobbitoRoomsMessage(error.message, true);
+    }
+}
+
+async function startLobbitoRoom(recordId, button) {
+    const eventId = document.getElementById('lobbitoRoomsEventId')?.value || '';
+    if (!confirm('Iniciar esta partida na Lobbito agora? Essa ação não pode ser desfeita.')) return;
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Iniciando...';
+    }
+    setLobbitoRoomsMessage('Solicitando o início da partida à Lobbito...');
+    try {
+        const result = await callLobbitoRooms({
+            method: 'POST',
+            body: { action: 'start', eventId, recordId },
+        });
+        setLobbitoRoomsMessage(
+            result.room?.status === 'START_UNKNOWN'
+                ? 'A Lobbito não confirmou o início. Verifique o status da sala antes de tentar novamente.'
+                : 'Partida iniciada na Lobbito.'
+        );
+        await loadLobbitoRooms();
+    } catch (error) {
+        setLobbitoRoomsMessage(error.message || 'Não foi possível iniciar a partida.', true);
+        await loadLobbitoRooms();
     }
 }
 

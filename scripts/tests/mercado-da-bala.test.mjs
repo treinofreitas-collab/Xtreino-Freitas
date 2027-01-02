@@ -131,6 +131,31 @@ test("diretório público limita cada consulta a 100 resultados e reutiliza a le
   assert.deepEqual(second, first);
 });
 
+test("contador do Mercado da Bala consulta e memoriza o total de perfis publicados", async () => {
+  let countReads = 0;
+  let countQuery;
+  const sdk = {
+    collection: (_db, name) => ({ collection: name }),
+    where: (...args) => ({ type: "where", args }),
+    query: (collection, ...filters) => ({ collection, filters }),
+    getCountFromServer: async query => {
+      countReads += 1;
+      countQuery = query;
+      return { data: () => ({ count: 128 }) };
+    }
+  };
+  const service = createMercadoDaBalaService({ db: {}, sdk });
+
+  assert.equal(await service.countPublishedProfiles(), 128);
+  assert.equal(await service.countPublishedProfiles(), 128);
+  assert.equal(countReads, 1);
+  assert.equal(countQuery.collection.collection, "market_profiles");
+  assert.deepEqual(countQuery.filters[0], {
+    type: "where",
+    args: ["status", "==", "published"]
+  });
+});
+
 test("login busca os IDs de favoritos sem ler todos os currículos salvos", async () => {
   let profileReads = 0;
   const sdk = {

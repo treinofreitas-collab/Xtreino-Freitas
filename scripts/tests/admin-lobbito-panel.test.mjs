@@ -16,7 +16,7 @@ function roleArray(role) {
 test('exposes room creation as its own Operations menu item and dashboard section', () => {
   assert.match(html, /adminNav\('operacoes','sectionRoomCreation',this\)[^>]*>[\s\S]*?Criação de Salas/);
   assert.match(html, /id="sectionRoomCreation"[^>]*aria-label="Criação de Salas"/);
-  assert.match(html, /room-creation-menu=20270101-v4/);
+  assert.match(html, /room-creation-menu=20270101-v5/);
   assert.match(adminJs, /case 'sectionRoomCreation':\s+await loadRoomCreationEvents\(\);/);
 });
 
@@ -34,4 +34,17 @@ test('keeps room credentials on the staff-only endpoint instead of the customer 
   assert.match(backend, /async function requireRoomStaff/);
   assert.match(backend, /password: record\.password \|\| null/);
   assert.match(html, /os clientes não recebem essas credenciais pelo site/);
+});
+
+test('permite ajustar o nível mínimo e iniciar a sala pela equipe', () => {
+  assert.match(html, /<select id="lobbitoMinAccountLevel"/);
+  for (const level of ['0', '10', '20', '40']) {
+    assert.match(html, new RegExp(`<option value="${level}">`));
+  }
+  assert.match(adminJs, /minAccountLevel: document\.getElementById\('lobbitoMinAccountLevel'\)/);
+  assert.match(backend, /input\.minAccountLevel === null[\s\S]*minAccountLevel: input\.minAccountLevel/);
+  assert.match(adminJs, /data-start-match|startLobbitoRoom/);
+  assert.match(adminJs, /body: \{ action: 'start', eventId, recordId \}/);
+  assert.match(backend, /path: `\/rooms\/\$\{apiRoomId\}\/start`/);
+  assert.match(backend, /status: normalized\.providerStatus \|\| "IN_PROGRESS"/);
 });

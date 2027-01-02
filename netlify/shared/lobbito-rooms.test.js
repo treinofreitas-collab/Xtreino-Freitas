@@ -244,11 +244,59 @@ test("rejects invalid dates, modes, and player counts before calling Lobbito", a
   const invalidDate = await handler(request("POST", { ...roomInput, eventDate: "2027-02-30" }));
   const invalidMode = await handler(request("POST", { ...roomInput, mode: "br-trio" }));
   const invalidCount = await handler(request("POST", { ...roomInput, maxPlayers: 24 }));
+  const invalidMinLevel = await handler(request("POST", { ...roomInput, minAccountLevel: 1001 }));
+  const unsupportedMinLevel = await handler(request("POST", { ...roomInput, minAccountLevel: 30 }));
 
   assert.equal(invalidDate.statusCode, 400);
   assert.equal(invalidMode.statusCode, 400);
   assert.equal(invalidCount.statusCode, 400);
+  assert.equal(invalidMinLevel.statusCode, 400);
+  assert.equal(unsupportedMinLevel.statusCode, 400);
   assert.equal(calls, 0);
+});
+
+test("creates a room with the requested minimum account level", async () => {
+  let providerPayload;
+  const { handler, rooms } = setup({
+    fetchFn: async (_url, options) => {
+      providerPayload = JSON.parse(options.body);
+      return providerResponse(201, {
+        id: "lobbito-room-level",
+        status: "WAITING_PLAYERS",
+        roomId: "987654321",
+        password: "2468",
+      });
+    },
+  });
+
+  const response = await handler(request("POST", { ...roomInput, minAccountLevel: 20 }));
+  const record = [...rooms.values()][0];
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(parse(response).room.minAccountLevel, 20);
+  assert.equal(providerPayload.settings.minAccountLevel, 20);
+  assert.equal(record.requestBody.settings.minAccountLevel, 20);
+});
+
+test("omitting minimum level preserves template rules and leaves the default unrestricted", async () => {
+  const providerPayloads = [];
+  const { handler } = setup({
+    fetchFn: async (_url, options) => {
+      providerPayloads.push(JSON.parse(options.body));
+      return providerResponse(201, {
+        id: `lobbito-room-${providerPayloads.length}`,
+        status: "WAITING_PLAYERS",
+        roomId: "987654321",
+        password: "2468",
+      });
+    },
+  });
+
+  await handler(request("POST", roomInput));
+  await handler(request("POST", { ...roomInput, roomLabel: "Queda 2", templateId: "tpl-bermuda" }));
+
+  assert.equal(Object.hasOwn(providerPayloads[0].settings, "minAccountLevel"), false);
+  assert.equal(Object.hasOwn(providerPayloads[1].settings, "minAccountLevel"), false);
 });
 
 test("reports missing Lobbito configuration without attempting an API request", async () => {
@@ -548,6 +596,99 @@ test("closes an open room and persists its final state", async () => {
   assert.equal(calls[1].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-close/close");
   assert.deepEqual(JSON.parse(calls[1].options.body), {});
   assert.equal(rooms.get(recordId).roomOpen, false);
+});
+
+test("starts a waiting room once and records the in-progress status", async () => {
+  const calls = [];
+  const { handler, rooms } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-start",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/rooms/lobbito-room-start/start")) {
+        return providerResponse(200, {
+          id: "lobbito-room-start",
+          status: "IN_PROGRESS",
+          roomOpen: true,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+  const recordId = parse(created).room.id;
+  const response = await handler(request("POST", {
+    action: "start",
+    eventId: "event-1",
+    recordId,
+  }));
+  const duplicate = await handler(request("POST", {
+    action: "start",
+    eventId: "event-1",
+    recordId,
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(parse(response).room.status, "IN_PROGRESS");
+  assert.equal(duplicate.statusCode, 409);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://api.lobbito.com.br/v1/rooms/lobbito-room-start/start");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {});
+  assert.equal(rooms.get(recordId).status, "IN_PROGRESS");
+});
+
+test("marks an uncertain start for status check instead of retrying the start", async () => {
+  const calls = [];
+  const { handler } = setup({
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/rooms")) {
+        return providerResponse(201, {
+          id: "lobbito-room-start-unknown",
+          status: "WAITING_PLAYERS",
+          roomId: "987654321",
+          password: "2468",
+          roomOpen: true,
+        });
+      }
+      if (url.endsWith("/rooms/lobbito-room-start-unknown/start")) {
+        throw new Error("connection interrupted");
+      }
+      if (url.endsWith("/rooms/lobbito-room-start-unknown")) {
+        return providerResponse(200, {
+          id: "lobbito-room-start-unknown",
+          status: "IN_PROGRESS",
+          roomOpen: true,
+        });
+      }
+      throw new Error(`Unexpected Lobbito URL: ${url}`);
+    },
+  });
+  const created = await handler(request("POST", roomInput));
+  const recordId = parse(created).room.id;
+  const start = await handler(request("POST", {
+    action: "start",
+    eventId: "event-1",
+    recordId,
+  }));
+  const refresh = await handler(request("POST", {
+    action: "refresh",
+    eventId: "event-1",
+    recordId,
+  }));
+
+  assert.equal(start.statusCode, 202);
+  assert.equal(parse(start).room.status, "START_UNKNOWN");
+  assert.equal(refresh.statusCode, 200);
+  assert.equal(parse(refresh).room.status, "IN_PROGRESS");
+  assert.equal(calls.filter(call => call.url.endsWith("/start")).length, 1);
 });
 
 test("reads match history and exposes only the supported result fields", async () => {

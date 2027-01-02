@@ -171,11 +171,18 @@ async function loadPlayers() {
   $("#playerCount").textContent = "Carregando currículos…";
   try {
     const filters = profileFilters();
-    const result = await appState.service.listProfiles(filters);
+    const [profilesResult, countResult] = await Promise.allSettled([
+      appState.service.listProfiles(filters),
+      appState.service.countPublishedProfiles()
+    ]);
+    if (profilesResult.status === "rejected") throw profilesResult.reason;
+    const result = profilesResult.value;
     appState.profiles = normalizeResults(result, ["profiles", "items", "results"]);
     const profiles = appState.profiles.filter(profile => matchesFilters(profile, filters, { role: ["mainRole", "primaryRole", "role"], roles: ["secondaryRoles"] }));
     const favorites = new Set(appState.favorites.map(item => typeof item === "string" ? item : recordId(item)));
-    $("#playerCount").textContent = `${profiles.length} ${profiles.length === 1 ? "currículo publicado" : "currículos publicados"}`;
+    $("#playerCount").textContent = countResult.status === "fulfilled"
+      ? `${countResult.value} ${countResult.value === 1 ? "currículo publicado" : "currículos publicados"}`
+      : "Total de currículos indisponível";
     root.innerHTML = profiles.length ? profiles.map(profile => cardForProfile(profile, [...favorites])).join("") :
       emptyState("Nenhum currículo encontrado", Object.keys(filters).length ? "Tente ajustar os filtros para encontrar outros perfis." : "Ainda não há currículos publicados. Quando houver, eles aparecerão aqui.");
   } catch (error) {
